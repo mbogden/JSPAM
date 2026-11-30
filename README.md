@@ -29,6 +29,16 @@ Compare with the original code using the `upstream-d6a61db` tag:
 - `getTStart` in `fortran/setup_module.f90` keeps its backward path of the secondary's center
   (`search_path`). A start time can be given (`start_override`, set by `set_start_time`), in which case
   `getTStart` isn't called; without one, the start is SPAM's, as in the original.
+- The extended potential's table lookups go through two new routines in `fortran/df_module.f90`,
+  `df_force` and `df_friction`, in `diffeq_nbi` (`integrator.f90`), `diffq_nbi` and `circular_velocity`
+  (`setup_module.f90`). They add two options, both off by default, which gives the original results
+  exactly:
+  - A size for each galaxy (`size_scale1`, `size_scale2`; from Python, the half-mass radii `r_half1`
+    and `r_half2`): the unit galaxy's profile stretched at the same total mass. The force, each disk's
+    starting speeds and dynamical friction (which reads the primary's tables) follow it.
+  - `far_force_mode = 1` (`far_force="inverse_square"`): past a galaxy's edge, where all its mass is
+    inside, the force falls as 1/r². In the original it's read from the table, which ends at r = 10, so
+    beyond that it stops falling.
 
 Only the Fortran is packaged. The `java/`, `js/`, `python/` and `archive/` folders are unchanged.
 
@@ -66,6 +76,10 @@ always positive, so a heated disk drifts; `"centered"` gives kicks in [-heat/2, 
 `mass_model` (a dict of values to change from `jspam.MASS_MODEL_DEFAULTS`) and `normalization`
 (`"wallin"` or `"total"`) set the unit galaxy both galaxies are built from; `jspam.mass_profile` returns
 its tables.
+`r_half1` and `r_half2` give each galaxy its own half-mass radius (the unit galaxy's is
+`jspam.half_mass_radius()`, about 0.47), and `far_force="inverse_square"` makes the force fall as 1/r²
+past a galaxy's edge; both are off by default, as in the original. `jspam.force` returns the pull at
+any distance, as a run computes it.
 
 `jspam.timing(params)` gives a run's start time and step count, whether the start fell back to -5,
 and the closest approach the start-time search found. `jspam.run_orbit(params)` returns the secondary

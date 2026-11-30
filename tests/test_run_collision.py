@@ -291,3 +291,139 @@ def test_only_initial_state_accepts_a_start_of_now():
         jspam.run_collision(PARAMS, n1=5, n2=5, seed=1, t_start=0.0)
     with pytest.raises(ValueError):
         jspam.initial_state(PARAMS, n1=5, n2=5, seed=1, t_start=0.5)
+
+
+# --- Galaxy sizes and the far force -------------------------------------------------------------------
+
+TOTAL = {"normalization": "total"}  # the unit galaxy has mass 1, so its pull times r**2 is the enclosed mass
+INVERSE_SQUARE = {"far_force": "inverse_square", **TOTAL}
+
+
+def circle_params(r0, total_mass=400.0):
+    """Two equal galaxies with the secondary on a circle at r0, at Kepler's speed for their total mass."""
+    speed = np.sqrt(total_mass / r0)
+    model = [r0, 0, 0, 0, speed, 0, total_mass / 2, total_mass / 2, 1, 1, 0, 0, 0, 0]
+    return np.array(model + [0.3, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+
+def test_default_sizes_and_far_force_are_the_original():
+    default = jspam.run_collision(CLOSE_PARAMS, n1=10, n2=5, seed=1)
+    explicit = jspam.run_collision(CLOSE_PARAMS, n1=10, n2=5, seed=1, r_half1=None, r_half2=None, far_force="wallin")
+    np.testing.assert_array_equal(default, explicit)
+
+
+def test_wallin_far_force_is_the_table_and_stops_falling_at_10():
+    profile = jspam.mass_profile(**TOTAL)
+    rows = np.array([300, 1000, 1900, 2100, 5000, 9990])
+    r = rows / 1000 + 0.0005  # inside each row's bin
+    np.testing.assert_array_equal(jspam.force(r, **TOTAL), profile["force"][rows])
+    far = np.array([12.0, 20.0, 50.0])
+    np.testing.assert_allclose(jspam.force(far, **TOTAL) * far**2, (far / 10) ** 2, rtol=1e-3)
+
+
+def test_inverse_square_force_past_the_edge():
+    """Past r = 2 all the unit galaxy's mass is inside, so its pull times r**2 is 1 at every distance."""
+    r = np.array([2.0005, 2.1, 5.0, 9.99, 10.01, 12.0, 20.0, 50.0, 500.0])
+    pull = jspam.force(r, **INVERSE_SQUARE) * r**2
+    np.testing.assert_allclose(pull, 1.0, rtol=1e-6)  # the table's own total is 1 to about 1e-7
+    np.testing.assert_allclose(pull, pull[0], rtol=1e-12)  # and it's the same at every distance
+
+
+def test_inverse_square_changes_nothing_inside_the_edge():
+    r = np.linspace(0.01, 1.999, 500)
+    np.testing.assert_array_equal(jspam.force(r, **INVERSE_SQUARE), jspam.force(r, **TOTAL))
+
+
+def test_inverse_square_joins_the_table():
+    """No jump at the edge, and between the edge and r = 10 it's the table's force without its rows' steps."""
+    edge = np.array([1.9995, 2.0005])
+    pull = jspam.force(edge, **INVERSE_SQUARE) * edge**2
+    np.testing.assert_allclose(pull[0], pull[1], rtol=1e-3)
+    r = np.linspace(2.001, 9.999, 2000)
+    np.testing.assert_allclose(jspam.force(r, **INVERSE_SQUARE), jspam.force(r, **TOTAL), rtol=1e-3)
+
+
+def test_circular_orbits_past_10_fall_in_only_with_wallins_far_force():
+    for r0 in [12.0, 16.0, 25.0]:
+        wallin = np.linalg.norm(jspam.search_orbit(circle_params(r0), **TOTAL)[:, :3], axis=1)
+        fixed = np.linalg.norm(jspam.search_orbit(circle_params(r0), **INVERSE_SQUARE)[:, :3], axis=1)
+        assert wallin.min() < 0.8 * r0
+        np.testing.assert_allclose(fixed, r0, rtol=1e-5)
+
+
+def test_half_mass_radius_holds_half_the_mass():
+    half = jspam.half_mass_radius(**TOTAL)
+    np.testing.assert_allclose(half, 0.468, atol=0.002)
+    np.testing.assert_allclose(jspam.force(half, **TOTAL) * half**2, 0.5, atol=0.005)
+
+
+def test_a_given_half_mass_radius_stretches_the_galaxy():
+    """A galaxy of twice the size has the unit galaxy's enclosed mass at twice the distance."""
+    half = jspam.half_mass_radius(**TOTAL)
+    r = np.array([0.1, 0.5, 1.0, 1.9, 3.0, 3.9, 4.1, 8.0, 30.0])
+    big = jspam.force(r, r_half=2 * half, **INVERSE_SQUARE)
+    np.testing.assert_allclose(big * r**2, jspam.force(r / 2, **INVERSE_SQUARE) * (r / 2) ** 2, rtol=1e-12)
+    np.testing.assert_allclose(big[-3:] * r[-3:] ** 2, 1.0, rtol=1e-6)  # its edge is at 4
+    assert big[1] * r[1] ** 2 < jspam.force(r[1], **INVERSE_SQUARE) * r[1] ** 2  # less mass inside 0.5
+
+
+def test_the_unit_galaxys_own_half_mass_radius_changes_nothing():
+    half = jspam.half_mass_radius(**TOTAL)
+    default = jspam.run_orbit(CLOSE_PARAMS, **INVERSE_SQUARE)
+    given = jspam.run_orbit(CLOSE_PARAMS, r_half1=half, r_half2=half, **INVERSE_SQUARE)
+    np.testing.assert_array_equal(default, given)
+
+
+def test_each_galaxys_size_changes_the_orbit_in_its_own_way():
+    half = jspam.half_mass_radius(**TOTAL)
+    default = jspam.search_orbit(CLOSE_PARAMS, **INVERSE_SQUARE)
+    primary = jspam.search_orbit(CLOSE_PARAMS, r_half1=2 * half, **INVERSE_SQUARE)
+    secondary = jspam.search_orbit(CLOSE_PARAMS, r_half2=2 * half, **INVERSE_SQUARE)
+    assert np.abs(primary - default).max() > 0.1
+    assert np.abs(secondary - default).max() > 0.1
+    assert np.abs(primary - secondary).max() > 0.1
+
+
+def test_disk_speeds_follow_each_galaxys_size():
+    """Each disk starts on circular orbits in its own galaxy's force: v**2 = mass * force * r."""
+    half = jspam.half_mass_radius(**TOTAL)
+    sizes = {"r_half1": 1.5 * half, "r_half2": 0.7 * half}
+    state = jspam.initial_state(CLOSE_PARAMS, n1=100, n2=100, seed=1, t_start=0.0, **sizes, **INVERSE_SQUARE)
+    disks = [(state[:100], CLOSE_PARAMS[6], sizes["r_half1"]), (state[100:200] - state[-1], CLOSE_PARAMS[7], sizes["r_half2"])]
+    for disk, mass, r_half in disks:
+        r = np.linalg.norm(disk[:, :3], axis=1)
+        speed_squared = (disk[:, 3:] ** 2).sum(axis=1)
+        np.testing.assert_allclose(speed_squared, mass * jspam.force(r, r_half=r_half, **INVERSE_SQUARE) * r, rtol=1e-10)
+
+
+def test_friction_reaches_as_far_as_the_primarys_size():
+    """Friction reads the primary's tables, whose density ends at its edge: r = 2, or 4 at twice the size."""
+    half = jspam.half_mass_radius(**TOTAL)
+    model = np.array([3, 0, 0, 0, np.sqrt(1.2 / 3), 0, 1.0, 0.2, 1, 1, 0, 0, 0, 0, 0.3, 0.3, 0, 0, 0, 0, 0, 0], dtype=float)
+
+    def lnl_changes_the_orbit(**sizes):
+        orbits = [
+            jspam.run_orbit(model, n_steps=2000, t_start=-2.0, mass_model={"lnl": lnl}, **sizes, **INVERSE_SQUARE)
+            for lnl in (0.0, 1.0)
+        ]
+        return not np.array_equal(*orbits)
+
+    assert not lnl_changes_the_orbit()  # at r = 3, outside the unit galaxy
+    assert lnl_changes_the_orbit(r_half1=2 * half)
+    assert not lnl_changes_the_orbit(r_half2=2 * half)  # the secondary's size doesn't move the primary's edge
+
+
+def test_sizes_and_far_force_do_not_leak_into_the_next_run():
+    half = jspam.half_mass_radius(**TOTAL)
+    before = jspam.run_orbit(PARAMS)
+    jspam.run_orbit(PARAMS, r_half1=3 * half, r_half2=2 * half, **INVERSE_SQUARE)
+    np.testing.assert_array_equal(jspam.run_orbit(PARAMS), before)
+
+
+def test_rejects_bad_sizes_and_far_forces():
+    with pytest.raises(ValueError):
+        jspam.timing(PARAMS, far_force="point_mass")
+    with pytest.raises(ValueError):
+        jspam.timing(PARAMS, r_half1=1.0)  # a size needs far_force="inverse_square"
+    with pytest.raises(ValueError):
+        jspam.timing(PARAMS, r_half2=0.0, far_force="inverse_square")

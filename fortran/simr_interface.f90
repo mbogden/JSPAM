@@ -44,6 +44,32 @@ contains
     mass_normalization = normalization
   end subroutine set_mass_model
 
+  ! Set each galaxy's size and the force past its edge, for every run after this until set again.
+  ! scale1, scale2: the primary's and secondary's size as a multiple of the unit galaxy's (1: the original).
+  ! far_force 0: the table, capped at its last row, so the force stops falling at r = 10 (the original).
+  ! 1: the force falls as 1/r**2 past each galaxy's edge.
+  subroutine set_galaxy_sizes(scale1, scale2, far_force)
+    real (kind=8), intent(in) :: scale1, scale2
+    integer, intent(in) :: far_force
+    size_scale1 = scale1
+    size_scale2 = scale2
+    far_force_mode = far_force
+  end subroutine set_galaxy_sizes
+
+  ! The pull at each distance r from a galaxy of mass 1 and the given size, as the integrator computes it
+  ! from the current mass model and far-force setting (set_mass_model, set_galaxy_sizes).
+  subroutine unit_force(nr, r, scale, force)
+    integer, intent(in) :: nr
+    real (kind=8), dimension(nr), intent(in) :: r
+    real (kind=8), intent(in) :: scale
+    real (kind=8), dimension(nr), intent(out) :: force
+    integer :: j
+    call INIT_DISTRIBUTION
+    do j = 1, nr
+      force(j) = df_force(r(j), scale)
+    end do
+  end subroutine unit_force
+
   ! Rows in the unit galaxy's tables (df_module's nnn).
   subroutine mass_profile_size(nrows)
     integer, intent(out) :: nrows

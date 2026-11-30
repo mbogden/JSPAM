@@ -1,5 +1,7 @@
 """SPAM galaxy collision simulator (JSPAM), callable from Python."""
 
+from functools import lru_cache
+
 import numpy as np
 
 from jspam._spam import simr_interface
@@ -16,7 +18,7 @@ HEAT_MODES = {"wallin": 0, "centered": 1}
 # literals, so they're 0.2 and 0.3333 rounded to single precision.
 MASS_MODEL_DEFAULTS = {
     "lnl": 0.001,  # strength of dynamical friction (Coulomb logarithm)
-    "r_scale": 10.0,  # halo core radius (rchalo); also sets the tables' radius grid, so it stretches everything
+    "r_scale": 10.0,  # halo core radius (rchalo); in effect a strength: the force outside is (10 / r_scale)**2 times the mass's
     "m_halo": 5.8,  # halo mass
     "m_bulge": float(np.float32(0.3333)),  # bulge mass
     "h_bulge": float(np.float32(0.2)),  # bulge scale length
@@ -25,6 +27,11 @@ MASS_MODEL_DEFAULTS = {
 # What the mass tables are divided by. "wallin": the fixed 7.13333 (the sum of the default masses), so
 # changing a mass changes the galaxy's total mass. "total": this model's actual total, so it's always 1.
 NORMALIZATIONS = {"wallin": 0, "total": 1}
+
+# The force past a galaxy's edge (r = 2 for the unit galaxy, where all its mass is inside). "wallin": read
+# from the table and capped at its last row, so it stops falling at r = 10 (the original).
+# "inverse_square": it falls as 1/r**2 from the edge, at every distance.
+FAR_FORCES = {"wallin": 0, "inverse_square": 1}
 
 # How far back SPAM's start-time search integrates (fixed in getTStart's call), and its step.
 SEARCH_WINDOW = 30.0
@@ -43,6 +50,9 @@ def run_collision(
     mass_model: dict[str, float] | None = None,
     normalization: str = "wallin",
     t_start: float | None = None,
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    far_force: str = "wallin",
 ) -> np.ndarray:
     """Run one collision and return the final state of every particle.
 
@@ -63,6 +73,12 @@ def run_collision(
         normalization: "wallin" (the original) or "total". See `NORMALIZATIONS`.
         t_start: when the run starts (SPAM time, now = 0, so negative). None lets SPAM's search choose,
             as in the original (see `timing`).
+        r_half1, r_half2: each galaxy's half-mass radius (SPAM distance units). The unit galaxy's profile
+            is stretched to it at the same total mass, so the force, the disk's starting speeds and
+            dynamical friction (which reads the primary's tables) all follow. None keeps the unit
+            galaxy's own size (`half_mass_radius`, about 0.47), the original. Giving either needs
+            far_force="inverse_square".
+        far_force: "wallin" (the original) or "inverse_square". See `FAR_FORCES`.
 
     Returns:
         x, y, z, vx, vy, vz at the end of the run, shape (n1 + n2 + 1, 6). The last row is the
@@ -70,6 +86,7 @@ def run_collision(
     """
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
     _set_start(t_start)
     _seed(seed)
     return simr_interface.run_collision(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode))
@@ -87,6 +104,9 @@ def initial_state(
     mass_model: dict[str, float] | None = None,
     normalization: str = "wallin",
     t_start: float | None = None,
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    far_force: str = "wallin",
 ) -> np.ndarray:
     """Set up one collision and return every particle at the start, before any step.
 
@@ -100,6 +120,7 @@ def initial_state(
     """
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
     _set_start(t_start, allow_now=True)
     _seed(seed)
     return simr_interface.initial_state(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode))
@@ -111,6 +132,9 @@ def timing(
     mass_model: dict[str, float] | None = None,
     normalization: str = "wallin",
     t_start: float | None = None,
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    far_force: str = "wallin",
 ) -> dict[str, float | int | bool]:
     """When a run starts, how many steps it takes, and what the start-time search found.
 
@@ -129,6 +153,7 @@ def timing(
     """
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
     _set_start(t_start)
     start, n_steps, fallback, search = simr_interface.get_timing(params, potential)
     return {
@@ -149,6 +174,9 @@ def run_orbit(
     mass_model: dict[str, float] | None = None,
     normalization: str = "wallin",
     t_start: float | None = None,
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    far_force: str = "wallin",
 ) -> np.ndarray:
     """The secondary galaxy's center at every step of a run, with no particles.
 
@@ -162,8 +190,11 @@ def run_orbit(
     """
     params = _check_params(params)
     if n_steps is None:
-        n_steps = timing(params, potential, mass_model, normalization, t_start)["n_steps"]
+        n_steps = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force)[
+            "n_steps"
+        ]
     _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
     _set_start(t_start)
     return simr_interface.run_orbit(params, potential, n_steps)
 
@@ -173,6 +204,9 @@ def search_orbit(
     potential: int = EXTENDED,
     mass_model: dict[str, float] | None = None,
     normalization: str = "wallin",
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    far_force: str = "wallin",
 ) -> np.ndarray:
     """The path SPAM's start-time search integrates: the secondary's center from now back to -30.
 
@@ -185,6 +219,7 @@ def search_orbit(
     """
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
     nmax = int(SEARCH_WINDOW / STEP) + 3
     path, nrows = simr_interface.search_orbit(params, potential, nmax)
     return path[:nrows].copy()
@@ -192,6 +227,9 @@ def search_orbit(
 
 def mass_profile(mass_model: dict[str, float] | None = None, normalization: str = "wallin") -> dict[str, np.ndarray]:
     """The unit galaxy's tables, as the integrator reads them.
+
+    These are the unit galaxy's own tables: `r_half1`, `r_half2` and `far_force` don't change them (see
+    `force` for the pull they give).
 
     Args:
         mass_model, normalization: as in `run_collision`.
@@ -205,6 +243,41 @@ def mass_profile(mass_model: dict[str, float] | None = None, normalization: str 
     nrows = simr_interface.mass_profile_size()
     names = ("radius", "halo", "disk", "bulge", "total", "force")
     return dict(zip(names, simr_interface.mass_profile(nrows)))
+
+
+def half_mass_radius(mass_model: dict[str, float] | None = None, normalization: str = "wallin") -> float:
+    """The radius holding half the unit galaxy's mass, in SPAM distance units (about 0.47 by default).
+
+    This is the size a galaxy has when its `r_half1` or `r_half2` isn't given.
+    """
+    return _half_mass_radius(_mass_model_key(mass_model), normalization)
+
+
+def force(
+    r: np.ndarray | float,
+    r_half: float | None = None,
+    far_force: str = "wallin",
+    mass_model: dict[str, float] | None = None,
+    normalization: str = "wallin",
+) -> np.ndarray:
+    """The pull at each distance r from a galaxy of mass 1, exactly as a run computes it.
+
+    Unlike `mass_profile`, this isn't limited to the table: it takes any distance, a galaxy size and the
+    far-force setting.
+
+    Args:
+        r: distances from the galaxy's center (SPAM units), any shape.
+        r_half: the galaxy's half-mass radius. None: the unit galaxy's own.
+        far_force, mass_model, normalization: as in `run_collision`.
+
+    Returns:
+        The inward acceleration at each r, the same shape as r. Multiply by the galaxy's mass.
+    """
+    _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half, None, far_force, mass_model, normalization)
+    r = np.asarray(r, dtype=float)
+    scale = 1.0 if r_half is None else r_half / half_mass_radius(mass_model, normalization)
+    return simr_interface.unit_force(r.ravel(), scale).reshape(r.shape)
 
 
 def _check_params(params: np.ndarray) -> np.ndarray:
@@ -232,6 +305,41 @@ def _set_mass_model(mass_model: dict[str, float] | None, normalization: str) -> 
     # The Fortran takes them by position, in MASS_MODEL_DEFAULTS' order
     ordered = np.array([values[name] for name in MASS_MODEL_DEFAULTS], dtype=float)
     simr_interface.set_mass_model(ordered, NORMALIZATIONS[normalization])
+
+
+def _mass_model_key(mass_model: dict[str, float] | None) -> tuple:
+    """A mass model as a hashable value, for the half-mass radius cache."""
+    return tuple(sorted((mass_model or {}).items()))
+
+
+@lru_cache(maxsize=256)
+def _half_mass_radius(model_key: tuple, normalization: str) -> float:
+    profile = mass_profile(dict(model_key), normalization)
+    return float(np.interp(0.5 * profile["total"][-1], profile["total"], profile["radius"]))
+
+
+def _set_sizes(
+    r_half1: float | None,
+    r_half2: float | None,
+    far_force: str,
+    mass_model: dict[str, float] | None,
+    normalization: str,
+) -> None:
+    """Set both galaxies' sizes and the far force in the Fortran. Called before every run, like `_set_mass_model`."""
+    if far_force not in FAR_FORCES:
+        raise ValueError(f"far_force must be one of {list(FAR_FORCES)}: {far_force!r}")
+    scales = [1.0, 1.0]
+    if r_half1 is not None or r_half2 is not None:
+        if far_force != "inverse_square":
+            raise ValueError('r_half1 and r_half2 need far_force="inverse_square"')
+        unit = half_mass_radius(mass_model, normalization)
+        for i, r_half in enumerate((r_half1, r_half2)):
+            if r_half is None:
+                continue
+            if not r_half > 0:
+                raise ValueError(f"a half-mass radius must be greater than 0: {r_half!r}")
+            scales[i] = float(r_half) / unit
+    simr_interface.set_galaxy_sizes(scales[0], scales[1], FAR_FORCES[far_force])
 
 
 def _set_start(t_start: float | None, allow_now: bool = False) -> None:

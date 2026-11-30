@@ -417,7 +417,6 @@ end subroutine perturber_position
     real (kind=8) :: c1, c2, c3, v21, v1, xvalue
     real (kind=8) :: sqrtpi
 
-    integer (kind=4) :: ival, ival2
     real (kind=8) :: df_force1, df_force2
     real (kind=8) :: df_sigma, df_rho
     real (kind=8) :: ee1, ee2
@@ -432,17 +431,14 @@ end subroutine perturber_position
     r1  = sqrt(r21)
 
 
-! get the index for the calculations
-    ival  =  df_index(r1, rrout1   )
-    ival2 =  df_index(r1, rrout2   )
+! get the forces, sigma and rho
+! SIMR: through df_force and df_friction, which take each galaxy's size
+! (was: acceleration_particle(df_index(r1)) * rs_internal**2, the same value at size 1)
 
-! get the forces, sigma and rho, and rescale them
+    df_force1 = df_force(r1, size_scale1)
+    df_force2 = df_force(r1, size_scale2)
 
-    df_force1 = acceleration_particle(ival) * rs_internal * rs_internal
-    df_force2 = acceleration_particle(ival2)* rs_internal * rs_internal
-
-    df_sigma  = new_vr2(ival) * rs_internal * rs_internal
-    df_rho    = new_rho(ival) * ( rs_internal * rs_internal * rs_internal )
+    call df_friction(r1, size_scale1, df_sigma, df_rho)
 
 
 
@@ -782,8 +778,14 @@ end subroutine perturber_position
     if(potential_type .eq. 0) then
       ftotal = mass / ( r*r + eps )
     else if(potential_type .eq. 1) then
-      ival = df_index(r, rout)
-      ftotal = mass * acceleration_particle(ival) * rs_internal * rs_internal
+!     SIMR: for the galaxy being built, of size profile_scale (1 is the original). Inside the edge this
+!     keeps the original's order of multiplication, so at size 1 the value is the original's exactly
+      if (df_past_edge(r, profile_scale)) then
+        ftotal = mass * df_force(r, profile_scale)
+      else
+        ival = df_index(r / profile_scale, rout)
+        ftotal = mass * acceleration_particle(ival) * rs_internal * rs_internal / (profile_scale * profile_scale)
+      end if
     else if(potential_type .eq. 2) then
       ftotal = mass / ( r*r + eps )
       tmp = 2*A0/ftotal;

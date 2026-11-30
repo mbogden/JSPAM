@@ -280,28 +280,23 @@ subroutine diffeq_nbi(x)
   rn = sqrt(r2n)
     
   
+! SIMR: the table lookups go through df_force and df_friction, which take each galaxy's size
+! (was: acceleration_particle(df_index(r)) * rs_internal**2, the same value at size 1)
   do i = 1, n
-    ival11(i) =  df_index(r1(i), rrout1)
+    df_force11(i) = df_force(r1(i), size_scale1)
   enddo
 
   do i = 1, n
-    ival22(i) =  df_index(r2(i), rrout2)
+    df_force22(i) = df_force(r2(i), size_scale2)
   enddo
 
   do i = 1, n
-    ivaln(i)  =  df_index(rn(i), rrout2)
+    df_forcen(i)  = df_force(rn(i), size_scale2)
   enddo
 
 
-  df_force11 = acceleration_particle(ival11) * rs_internal * rs_internal
-  df_force22 = acceleration_particle(ival22) * rs_internal * rs_internal
-  df_forcen  = acceleration_particle(ivaln)  * rs_internal * rs_internal
-
-
-
-! get the forces, sigma and rho, and rescale them
-  df_sigma  =  new_vr2(ivaln(1)) * rs_internal * rs_internal
-  df_rho    =  new_rho(ivaln(1)) * ( rs_internal * rs_internal * rs_internal )
+! get sigma and rho from the primary's tables, at the distance between the galaxies
+  call df_friction(rn(1), size_scale1, df_sigma, df_rho)
 
 
 ! interpolated forces 

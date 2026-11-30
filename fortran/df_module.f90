@@ -46,6 +46,16 @@ module df_module
 ! SIMR: what the tables are divided by. 0: Wallin's fixed 7.13333 (the sum of the default masses, so
 ! changing a mass changes the galaxy's total). 1: this model's actual total, so the galaxy's mass is 1.
     integer (kind=4) :: mass_normalization = 0
+! SIMR: each galaxy's size, as a multiple of the unit galaxy's. A galaxy of size s has the unit galaxy's
+! mass profile stretched by s at the same total mass: M(<r) = M * m(r / s). 1 is the original.
+    real (kind=8) :: size_scale1 = 1.0d0
+    real (kind=8) :: size_scale2 = 1.0d0
+! SIMR: the force past the galaxy's edge (the last row that holds mass, edge_row). 0: read from the table
+! and capped at its last row, so it stops falling at r = 10 (the original). 1: falls as 1/r**2 from the edge.
+    integer (kind=4) :: far_force_mode = 0
+    integer (kind=4) :: edge_row = 2000
+! SIMR: the size of the galaxy whose disk PROFILE is building, for circular_velocity
+    real (kind=8) :: profile_scale = 1.0d0
 !
 !     ----------------------------------------------------------------
 !
@@ -476,6 +486,7 @@ end do
 
 
 pscale = 1.0d0
+edge_row = nmax   ! SIMR: all the mass is inside this row
 
 
 
@@ -537,6 +548,77 @@ pscale = 1.0d0
     return
 
   end function df_index
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: the pull at distance rin from a galaxy of mass 1 whose size is scale times the unit
+!     galaxy's, in SPAM units. With scale 1 and far_force_mode 0 this is exactly the original lookup,
+!     acceleration_particle(df_index(rin)) * rs_internal**2.
+!     ----------------------------------------------------------------
+!
+  real (kind=8) function df_force(rin, scale)
+
+    implicit none
+    real (kind=8), intent(in) :: rin
+    real (kind=8), intent(in) :: scale
+    real (kind=8) :: u, u_edge
+
+!   the same point in the unit galaxy
+    u = rin / scale
+
+    if (df_past_edge(rin, scale)) then
+!     past the edge all the mass is inside: the edge's force, falling as 1/r**2
+      u_edge = edge_row * 100.0d0 / (rs_internal * nnn)
+      df_force = acceleration_particle(edge_row) * rs_internal * rs_internal * (u_edge / u)**2 / (scale * scale)
+    else
+      df_force = acceleration_particle(df_index(u, scale)) * rs_internal * rs_internal / (scale * scale)
+    end if
+
+    return
+
+  end function df_force
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: whether distance rin from a galaxy of the given size is past its edge AND the force there
+!     falls as 1/r**2 (far_force_mode 1). Always false with far_force_mode 0, the original.
+!     ----------------------------------------------------------------
+!
+  logical function df_past_edge(rin, scale)
+
+    implicit none
+    real (kind=8), intent(in) :: rin
+    real (kind=8), intent(in) :: scale
+
+!   edge_row * 100 / (rs_internal * nnn) is the distance at which df_index reaches the edge row
+    df_past_edge = far_force_mode == 1 .and. rin / scale > edge_row * 100.0d0 / (rs_internal * nnn)
+
+    return
+
+  end function df_past_edge
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: what dynamical friction reads from a galaxy's tables at distance rin: sigma and rho, as
+!     the original rescaled them, for a galaxy of the given size (a density falls as 1/scale**3 and a
+!     squared speed as 1/scale when a mass is stretched by scale).
+!     ----------------------------------------------------------------
+!
+  subroutine df_friction(rin, scale, sigma, rho)
+
+    implicit none
+    real (kind=8), intent(in) :: rin
+    real (kind=8), intent(in) :: scale
+    real (kind=8), intent(out) :: sigma, rho
+    integer (kind=4) :: ival
+
+    ival = df_index(rin / scale, scale)
+    sigma = new_vr2(ival) * rs_internal * rs_internal / scale
+    rho   = new_rho(ival) * ( rs_internal * rs_internal * rs_internal ) / (scale * scale * scale)
+
+    return
+
+  end subroutine df_friction
 
 
 

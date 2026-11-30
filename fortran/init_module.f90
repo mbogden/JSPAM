@@ -144,11 +144,14 @@ subroutine create_collision
   ! create the disks
 !  call SET_DIFFQ2_PARAMETERS(phi1, theta1, phi2, theta2, rscale1, rscale2, rout1, rout2)
 
+  profile_scale = size_scale1   ! SIMR: each disk's starting speeds use its own galaxy's size
   call PROFILE(rin1, rout1, rscale1, 1, n1, mass1, eps1, &
        theta1, phi1, opt1, heat1, x0)
 
+  profile_scale = size_scale2   ! SIMR
   call PROFILE(rin2, rout2, rscale2, n1+1, n, mass2, eps2, &
        theta2, phi2, opt2, heat2, x0)
+  profile_scale = 1.0d0         ! SIMR
 
   ! determine if we need to calculate tStart
   if( .NOT. tIsSet ) then
