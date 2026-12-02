@@ -115,9 +115,12 @@ def run_snapshots(
     the same encounter at many times, instead of one run per time.
 
     Args:
-        times: the moments wanted, in SPAM time (now = 0, so negative or 0), in increasing order, from the
-            run's start (`timing`'s "t_start") to now. Each is moved to the nearest step (steps are 0.001
-            apart). 0 means the end of a full run, where `run_collision` stops.
+        times: the moments wanted, in SPAM time (now = 0), in increasing order, none before the run's
+            start (`timing`'s "t_start"). Each is moved to the nearest step (steps are 0.001 apart).
+            0 means the end of a full run, where `run_collision` stops. Times after 0 are the future: the
+            run simply keeps stepping past now, to the last time asked for, which can be any time up to
+            `SEARCH_WINDOW` (30, as far forward as the start-time search looks back). SPAM is only reliable up to
+            about the first close pass and the tails it makes, so far-future moments deserve less trust.
         The rest: as in `run_collision`.
 
     Returns:
@@ -125,7 +128,8 @@ def run_snapshots(
             row is the secondary galaxy's center. A moment at the start is `initial_state`'s result, and a
             moment at 0 is `run_collision`'s, exactly.
         snap_times: SPAM's own time at each moment, shape (len(times),). They differ from `times` by the
-            rounding to a step; the one for 0 is 1 to 2 steps past 0, as a full run's end is.
+            rounding to a step; the one for 0 is 1 to 2 steps past 0, as a full run's end is (so a time
+            within 2 steps after 0 gives that same moment).
     """
     params = _check_params(params)
     times = np.atleast_1d(np.asarray(times, dtype=float))
@@ -135,10 +139,13 @@ def run_snapshots(
         raise ValueError("times must be in increasing order")
     run = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force)
     start, n_steps = run["t_start"], run["n_steps"]
-    if times[0] < start - 0.5 * STEP or times[-1] > 0:
-        raise ValueError(f"times must be between the run's start ({start:.6g}) and now (0): {times[0]!r} to {times[-1]!r}")
-    steps = np.clip(np.rint((times - start) / STEP).astype(np.int32), 0, n_steps)
+    if not np.all(np.isfinite(times)) or times[0] < start - 0.5 * STEP:
+        raise ValueError(f"times must be finite and not before the run's start ({start:.6g}): {times[0]!r}")
+    if times[-1] > SEARCH_WINDOW:
+        raise ValueError(f"times can't be later than {SEARCH_WINDOW:g}: {times[-1]!r}")
+    steps = np.maximum(np.rint((times - start) / STEP), 0).astype(np.int32)
     steps[times == 0] = n_steps  # now: where a full run ends
+    steps = np.maximum.accumulate(steps)  # a time just after 0 can't land before a full run's end
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
     _set_start(t_start)

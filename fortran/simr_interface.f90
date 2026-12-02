@@ -121,7 +121,8 @@ contains
 
   ! Run one collision and return every particle at several moments of the same run.
   ! snap_steps: how many steps have been taken at each moment, in increasing order (0 is the start, before
-  ! any step). The run stops after the last of them. states(k,:,:) is the state after snap_steps(k) steps
+  ! any step). The run stops after the last of them, which may be more steps than a full run's: stepping
+  ! simply carries on past the model's "now". states(k,:,:) is the state after snap_steps(k) steps
   ! and times(k) is SPAM's time then. Stepping is the same as run_collision's, so the state after a full
   ! run's steps is run_collision's result exactly.
   ! Call set_seed or seed_from_system first: this doesn't seed the generator itself.

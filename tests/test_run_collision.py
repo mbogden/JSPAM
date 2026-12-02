@@ -479,7 +479,35 @@ def test_snapshots_with_a_given_start():
     np.testing.assert_array_equal(states[1], jspam.run_collision(PARAMS, n1=20, n2=20, seed=5, t_start=-4.0))
 
 
-@pytest.mark.parametrize("times", [[], [-1.0, -2.0], [0.5], [-100.0, 0.0], [[-1.0, 0.0]]])
+def test_snapshots_go_past_now():
+    """Times after 0 keep stepping the same run: the orbit run for that many steps passes through them."""
+    start, n_steps = (jspam.timing(PARAMS)[k] for k in ("t_start", "n_steps"))
+    states, times = jspam.run_snapshots(PARAMS, [0.0, 0.0015, 1.0, 2.5], n1=20, n2=20, seed=3)
+    np.testing.assert_array_equal(states[0], jspam.run_collision(PARAMS, n1=20, n2=20, seed=3))
+    np.testing.assert_array_equal(states[1], states[0])  # within 2 steps after 0: the full run's end
+    orbit = jspam.run_orbit(PARAMS, n_steps=int(round((2.5 - start) / jspam.STEP)))
+    for state, time, asked in zip(states[2:], times[2:], [1.0, 2.5]):
+        row = int(round((asked - start) / jspam.STEP))
+        assert row > n_steps
+        np.testing.assert_array_equal(state[-1], orbit[row, :6])
+        assert time == orbit[row, 6]
+        assert abs(time - asked) <= 0.5 * jspam.STEP + 1e-9
+    assert not np.allclose(states[2], states[3])
+
+
+def test_snapshots_reach_the_latest_time_allowed():
+    states, times = jspam.run_snapshots(PARAMS, [jspam.SEARCH_WINDOW], n1=3, n2=3, seed=1)
+    assert np.isfinite(states).all()
+    assert times[0] == pytest.approx(jspam.SEARCH_WINDOW, abs=jspam.STEP)
+
+
+def test_snapshots_in_the_future_leave_the_next_run_alone():
+    alone = jspam.run_collision(PARAMS, n1=20, n2=20, seed=3)
+    jspam.run_snapshots(PARAMS, [3.0], n1=20, n2=20, seed=3)
+    np.testing.assert_array_equal(jspam.run_collision(PARAMS, n1=20, n2=20, seed=3), alone)
+
+
+@pytest.mark.parametrize("times", [[], [-1.0, -2.0], [1.0, 0.5], [-100.0, 0.0], [[-1.0, 0.0]], [float("nan")], [30.5]])
 def test_snapshots_reject_bad_times(times):
     with pytest.raises(ValueError):
         jspam.run_snapshots(PARAMS, times, n1=5, n2=5, seed=1)
