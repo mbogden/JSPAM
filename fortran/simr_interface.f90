@@ -119,6 +119,40 @@ contains
 
   end subroutine run_collision
 
+  ! Run one collision and return every particle at several moments of the same run.
+  ! snap_steps: how many steps have been taken at each moment, in increasing order (0 is the start, before
+  ! any step). The run stops after the last of them. states(k,:,:) is the state after snap_steps(k) steps
+  ! and times(k) is SPAM's time then. Stepping is the same as run_collision's, so the state after a full
+  ! run's steps is run_collision's result exactly.
+  ! Call set_seed or seed_from_system first: this doesn't seed the generator itself.
+  subroutine run_snapshots(collision_param, potential, npts1, npts2, heat_1, heat_2, heat_mode, &
+       nsnap, snap_steps, states, times)
+
+    real (kind=8), dimension(22), intent(in) :: collision_param
+    integer, intent(in) :: potential, npts1, npts2, heat_mode, nsnap
+    real (kind=8), intent(in) :: heat_1, heat_2
+    integer, dimension(nsnap), intent(in) :: snap_steps
+    real (kind=8), dimension(nsnap,npts1+npts2+1,6), intent(out) :: states
+    real (kind=8), dimension(nsnap), intent(out) :: times
+
+    integer (kind=4) :: i, k
+
+    call setup_run(collision_param, potential, npts1, npts2, heat_1, heat_2, heat_mode)
+
+    i = 0
+    do k = 1, nsnap
+      do while (i < snap_steps(k))
+        call TAKE_A_STEP
+        i = i + 1
+      enddo
+      states(k,:,:) = x0
+      times(k) = time
+    enddo
+
+    call end_run
+
+  end subroutine run_snapshots
+
   ! Set up one collision and return every particle at the start, before any step is taken.
   ! The same inputs and seed give exactly the starting state run_collision steps from.
   subroutine initial_state(collision_param, potential, npts1, npts2, heat_1, heat_2, heat_mode, start_state)

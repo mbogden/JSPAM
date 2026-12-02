@@ -73,6 +73,8 @@ galaxy's orbit has no random numbers, so it's the same either way.
 With `heat_mode="wallin"` (the default) each velocity component gets a kick in [0, heat), which is
 always positive, so a heated disk drifts; `"centered"` gives kicks in [-heat/2, heat/2), with no drift.
 `jspam.initial_state` takes the same arguments and returns the particles at the start, before any step.
+`jspam.run_snapshots(params, times)` returns the particles at several moments of one run (the start, any
+time in between, and the end), so one run shows the same encounter at many times.
 `mass_model` (a dict of values to change from `jspam.MASS_MODEL_DEFAULTS`) and `normalization`
 (`"wallin"` or `"total"`) set the unit galaxy both galaxies are built from; `jspam.mass_profile` returns
 its tables.

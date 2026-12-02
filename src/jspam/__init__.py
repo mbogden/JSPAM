@@ -92,6 +92,60 @@ def run_collision(
     return simr_interface.run_collision(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode))
 
 
+def run_snapshots(
+    params: np.ndarray,
+    times: np.ndarray | list[float],
+    n1: int = 1000,
+    n2: int = 1000,
+    potential: int = EXTENDED,
+    seed: int | None = None,
+    heat1: float = 0.0,
+    heat2: float = 0.0,
+    heat_mode: str = "wallin",
+    mass_model: dict[str, float] | None = None,
+    normalization: str = "wallin",
+    t_start: float | None = None,
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    far_force: str = "wallin",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Run one collision and return every particle at several moments of the same run.
+
+    The run is `run_collision`'s, step for step; it is only looked at more than once. So one run gives
+    the same encounter at many times, instead of one run per time.
+
+    Args:
+        times: the moments wanted, in SPAM time (now = 0, so negative or 0), in increasing order, from the
+            run's start (`timing`'s "t_start") to now. Each is moved to the nearest step (steps are 0.001
+            apart). 0 means the end of a full run, where `run_collision` stops.
+        The rest: as in `run_collision`.
+
+    Returns:
+        states: x, y, z, vx, vy, vz at each moment, shape (len(times), n1 + n2 + 1, 6). In each, the last
+            row is the secondary galaxy's center. A moment at the start is `initial_state`'s result, and a
+            moment at 0 is `run_collision`'s, exactly.
+        snap_times: SPAM's own time at each moment, shape (len(times),). They differ from `times` by the
+            rounding to a step; the one for 0 is 1 to 2 steps past 0, as a full run's end is.
+    """
+    params = _check_params(params)
+    times = np.atleast_1d(np.asarray(times, dtype=float))
+    if times.ndim != 1 or times.size == 0:
+        raise ValueError(f"times must be a list of at least one time, got shape {times.shape}")
+    if np.any(np.diff(times) < 0):
+        raise ValueError("times must be in increasing order")
+    run = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force)
+    start, n_steps = run["t_start"], run["n_steps"]
+    if times[0] < start - 0.5 * STEP or times[-1] > 0:
+        raise ValueError(f"times must be between the run's start ({start:.6g}) and now (0): {times[0]!r} to {times[-1]!r}")
+    steps = np.clip(np.rint((times - start) / STEP).astype(np.int32), 0, n_steps)
+    steps[times == 0] = n_steps  # now: where a full run ends
+    _set_mass_model(mass_model, normalization)
+    _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_start(t_start)
+    _seed(seed)
+    return simr_interface.run_snapshots(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode), steps)
+
+
 def initial_state(
     params: np.ndarray,
     n1: int = 1000,

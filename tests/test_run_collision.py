@@ -427,3 +427,59 @@ def test_rejects_bad_sizes_and_far_forces():
         jspam.timing(PARAMS, r_half1=1.0)  # a size needs far_force="inverse_square"
     with pytest.raises(ValueError):
         jspam.timing(PARAMS, r_half2=0.0, far_force="inverse_square")
+
+
+def test_snapshots_end_matches_run_collision():
+    states, times = jspam.run_snapshots(PARAMS, [0.0], n1=50, n2=50, seed=7)
+    assert states.shape == (1, 101, 6) and times.shape == (1,)
+    np.testing.assert_array_equal(states[0], jspam.run_collision(PARAMS, n1=50, n2=50, seed=7))
+    assert 0 < times[0] < 3 * jspam.STEP  # a full run ends 1 to 2 steps past now
+
+
+def test_snapshots_start_matches_initial_state():
+    start = jspam.timing(PARAMS)["t_start"]
+    states, times = jspam.run_snapshots(PARAMS, [start, 0.0], n1=50, n2=50, seed=7)
+    np.testing.assert_array_equal(states[0], jspam.initial_state(PARAMS, n1=50, n2=50, seed=7))
+    np.testing.assert_array_equal(states[1], jspam.run_collision(PARAMS, n1=50, n2=50, seed=7))
+    assert times[0] == pytest.approx(start, abs=1e-9)
+
+
+def test_snapshots_follow_the_orbit():
+    """Each snapshot's last row is the secondary's center at that step of run_orbit."""
+    orbit = jspam.run_orbit(PARAMS)
+    start = orbit[0, 6]
+    wanted = [start + 1.0, start + 2.5, -1.0, 0.0]
+    states, times = jspam.run_snapshots(PARAMS, wanted, n1=20, n2=20, seed=3)
+    for state, time, asked in zip(states[:-1], times[:-1], wanted[:-1]):
+        row = int(round((asked - start) / jspam.STEP))
+        np.testing.assert_array_equal(state[-1], orbit[row, :6])
+        assert time == orbit[row, 6]
+        assert abs(time - asked) <= 0.5 * jspam.STEP + 1e-9
+    np.testing.assert_array_equal(states[-1][-1], orbit[-1, :6])
+
+
+def test_snapshots_do_not_change_the_run():
+    """Looking at a run part-way doesn't change where it ends, or the next run."""
+    alone = jspam.run_collision(PARAMS, n1=50, n2=50, seed=7)
+    states, _ = jspam.run_snapshots(PARAMS, [-3.0, -2.0, -1.0, 0.0], n1=50, n2=50, seed=7)
+    np.testing.assert_array_equal(states[-1], alone)
+    assert not np.allclose(states[0], states[1])
+    np.testing.assert_array_equal(jspam.run_collision(PARAMS, n1=50, n2=50, seed=7), alone)
+
+
+def test_snapshots_repeat_a_time():
+    states, times = jspam.run_snapshots(PARAMS, [-1.0, -1.0], n1=10, n2=10, seed=1)
+    np.testing.assert_array_equal(states[0], states[1])
+    assert times[0] == times[1]
+
+
+def test_snapshots_with_a_given_start():
+    states, times = jspam.run_snapshots(PARAMS, [-4.0, 0.0], n1=20, n2=20, seed=5, t_start=-4.0)
+    np.testing.assert_array_equal(states[0], jspam.initial_state(PARAMS, n1=20, n2=20, seed=5, t_start=-4.0))
+    np.testing.assert_array_equal(states[1], jspam.run_collision(PARAMS, n1=20, n2=20, seed=5, t_start=-4.0))
+
+
+@pytest.mark.parametrize("times", [[], [-1.0, -2.0], [0.5], [-100.0, 0.0], [[-1.0, 0.0]]])
+def test_snapshots_reject_bad_times(times):
+    with pytest.raises(ValueError):
+        jspam.run_snapshots(PARAMS, times, n1=5, n2=5, seed=1)
