@@ -53,6 +53,7 @@ def run_collision(
     r_half1: float | None = None,
     r_half2: float | None = None,
     far_force: str = "wallin",
+    disk_power: float = 1.0,
 ) -> np.ndarray:
     """Run one collision and return the final state of every particle.
 
@@ -79,6 +80,12 @@ def run_collision(
             galaxy's own size (`half_mass_radius`, about 0.47), the original. Giving either needs
             far_force="inverse_square".
         far_force: "wallin" (the original) or "inverse_square". See `FAR_FORCES`.
+        disk_power: how both disks' particles are spread when a run starts: their surface density falls
+            as 1 / r**disk_power, from each disk's inner radius (0.05) to its `rout`. 1 (the default) is the
+            original, 1/r, with as many particles in each ring of equal width. 0 is a uniform disk. A
+            smaller value puts more of the particles in the outer disk, where tidal features come from.
+            The particles have no mass, so only where they start changes: the centers' orbit, and the path
+            of a particle from a given place, are the same.
 
     Returns:
         x, y, z, vx, vy, vz at the end of the run, shape (n1 + n2 + 1, 6). The last row is the
@@ -87,6 +94,7 @@ def run_collision(
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_disk_power(disk_power)
     _set_start(t_start)
     _seed(seed)
     return simr_interface.run_collision(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode))
@@ -108,6 +116,7 @@ def run_snapshots(
     r_half1: float | None = None,
     r_half2: float | None = None,
     far_force: str = "wallin",
+    disk_power: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run one collision and return every particle at several moments of the same run.
 
@@ -148,6 +157,7 @@ def run_snapshots(
     steps = np.maximum.accumulate(steps)  # a time just after 0 can't land before a full run's end
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_disk_power(disk_power)
     _set_start(t_start)
     _seed(seed)
     return simr_interface.run_snapshots(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode), steps)
@@ -168,6 +178,7 @@ def initial_state(
     r_half1: float | None = None,
     r_half2: float | None = None,
     far_force: str = "wallin",
+    disk_power: float = 1.0,
 ) -> np.ndarray:
     """Set up one collision and return every particle at the start, before any step.
 
@@ -182,6 +193,7 @@ def initial_state(
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_disk_power(disk_power)
     _set_start(t_start, allow_now=True)
     _seed(seed)
     return simr_interface.initial_state(params, potential, n1, n2, heat1, heat2, _heat_mode(heat_mode))
@@ -401,6 +413,13 @@ def _set_sizes(
                 raise ValueError(f"a half-mass radius must be greater than 0: {r_half!r}")
             scales[i] = float(r_half) / unit
     simr_interface.set_galaxy_sizes(scales[0], scales[1], FAR_FORCES[far_force])
+
+
+def _set_disk_power(disk_power: float) -> None:
+    """Set how the disks' particles are spread in the Fortran. Called before every run that builds disks."""
+    if isinstance(disk_power, bool) or not isinstance(disk_power, (int, float, np.integer, np.floating))             or not np.isfinite(disk_power):
+        raise ValueError(f"disk_power must be a finite number: {disk_power!r}")
+    simr_interface.set_disk_power(float(disk_power))
 
 
 def _set_start(t_start: float | None, allow_now: bool = False) -> None:

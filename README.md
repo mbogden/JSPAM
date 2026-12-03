@@ -39,6 +39,9 @@ Compare with the original code using the `upstream-d6a61db` tag:
   - `far_force_mode = 1` (`far_force="inverse_square"`): past a galaxy's edge, where all its mass is
     inside, the force falls as 1/r². In the original it's read from the table, which ends at r = 10, so
     beyond that it stops falling.
+  - `disk_power` (in `df_module`; used by `distrb` in `setup_module`): the disk particles' surface
+    density falls as 1/r^`disk_power`. 1 keeps the original line, 1/r, so its runs are the same bit for
+    bit; 0 is a uniform disk. The particles have no mass, so only where they start changes.
 
 Only the Fortran is packaged. The `java/`, `js/`, `python/` and `archive/` folders are unchanged.
 
@@ -82,6 +85,8 @@ its tables.
 `jspam.half_mass_radius()`, about 0.47), and `far_force="inverse_square"` makes the force fall as 1/r²
 past a galaxy's edge; both are off by default, as in the original. `jspam.force` returns the pull at
 any distance, as a run computes it.
+`disk_power` (default 1, the original) sets how the disk particles are spread at the start: their
+surface density falls as 1/r^`disk_power`, so a smaller value puts more of them in the outer disk.
 
 `jspam.timing(params)` gives a run's start time and step count, whether the start fell back to -5,
 and the closest approach the start-time search found. `jspam.run_orbit(params)` returns the secondary

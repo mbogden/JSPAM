@@ -56,6 +56,9 @@ module df_module
     integer (kind=4) :: edge_row = 2000
 ! SIMR: the size of the galaxy whose disk PROFILE is building, for circular_velocity
     real (kind=8) :: profile_scale = 1.0d0
+! SIMR: how the disk particles are spread: their surface density falls as 1/r**disk_power (distrb, option 1).
+! 1 is the original, 1/r. 0 is a uniform disk. Only where the particles start changes; they have no mass.
+    real (kind=8) :: disk_power = 1.0d0
 !
 !     ----------------------------------------------------------------
 !

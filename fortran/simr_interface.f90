@@ -56,6 +56,13 @@ contains
     far_force_mode = far_force
   end subroutine set_galaxy_sizes
 
+  ! Set how both disks' particles are spread, for every run after this until set again: their surface
+  ! density falls as 1/r**power between the disk's inner and outer radius. 1: the original, 1/r. 0: uniform.
+  subroutine set_disk_power(power)
+    real (kind=8), intent(in) :: power
+    disk_power = power
+  end subroutine set_disk_power
+
   ! The pull at each distance r from a galaxy of mass 1 and the given size, as the integrator computes it
   ! from the current mass model and far-force setting (set_mass_model, set_galaxy_sizes).
   subroutine unit_force(nr, r, scale, force)

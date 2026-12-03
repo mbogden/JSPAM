@@ -511,3 +511,70 @@ def test_snapshots_in_the_future_leave_the_next_run_alone():
 def test_snapshots_reject_bad_times(times):
     with pytest.raises(ValueError):
         jspam.run_snapshots(PARAMS, times, n1=5, n2=5, seed=1)
+
+
+# --- disk_power: how the disk particles are spread ----------------------------------------------------
+
+R_IN = 0.05  # SPAM's inner disk radius (parameters_module's rin1, rin2)
+
+
+def _disk_radii(state, n1, n2):
+    """Each disk's particles' distances from their own center."""
+    return np.linalg.norm(state[:n1, :3], axis=1), np.linalg.norm(state[n1 : n1 + n2, :3] - state[-1, :3], axis=1)
+
+
+def test_disk_power_1_is_the_original():
+    args = dict(n1=30, n2=20, seed=4)
+    np.testing.assert_array_equal(jspam.run_collision(PARAMS, disk_power=1.0, **args), jspam.run_collision(PARAMS, **args))
+    np.testing.assert_array_equal(jspam.initial_state(PARAMS, disk_power=1, **args), jspam.initial_state(PARAMS, **args))
+
+
+@pytest.mark.parametrize("power", [1.0, 0.5, 0.0, -1.0, 1.5])
+def test_disk_power_sets_how_the_particles_are_spread(power):
+    """Surface density 1 / r**power between the inner radius and rout: half the particles lie inside
+    ((r_in**k + rout**k) / 2) ** (1 / k), with k = 2 - power."""
+    n = 20000
+    state = jspam.initial_state(PARAMS, n1=n, n2=n, seed=1, disk_power=power)
+    k = 2.0 - power
+    for radii, rout in zip(_disk_radii(state, n, n), (PARAMS[8], PARAMS[9])):
+        assert radii.min() >= R_IN - 1e-9 and radii.max() <= rout + 1e-9
+        expected = ((R_IN**k + rout**k) / 2) ** (1 / k)
+        assert np.median(radii) == pytest.approx(expected, abs=0.02 * rout)
+
+
+def test_a_smaller_disk_power_puts_more_particles_in_the_outer_disk():
+    n = 5000
+    outer = []
+    for power in (1.0, 0.5, 0.0):
+        radii = _disk_radii(jspam.initial_state(PARAMS, n1=n, n2=n, seed=1, disk_power=power), n, n)[0]
+        outer.append(np.mean(radii > 0.5 * PARAMS[8]))
+    assert outer[0] < outer[1] < outer[2]
+    assert outer == pytest.approx([0.50, 0.65, 0.75], abs=0.03)
+
+
+def test_disk_power_leaves_the_centers_alone():
+    args = dict(n1=30, n2=20, seed=4)
+    spread, original = jspam.run_collision(PARAMS, disk_power=0.0, **args), jspam.run_collision(PARAMS, **args)
+    np.testing.assert_array_equal(spread[-1], original[-1])
+    assert not np.allclose(spread[:-1], original[:-1])
+
+
+def test_disk_power_reaches_snapshots():
+    args = dict(n1=30, n2=20, seed=4, disk_power=0.0)
+    start = jspam.timing(PARAMS)["t_start"]
+    states, _ = jspam.run_snapshots(PARAMS, [start, 0.0], **args)
+    np.testing.assert_array_equal(states[0], jspam.initial_state(PARAMS, **args))
+    np.testing.assert_array_equal(states[1], jspam.run_collision(PARAMS, **args))
+
+
+def test_disk_power_does_not_leak_into_the_next_run():
+    args = dict(n1=30, n2=20, seed=4)
+    before = jspam.run_collision(PARAMS, **args)
+    jspam.run_collision(PARAMS, disk_power=0.0, **args)
+    np.testing.assert_array_equal(jspam.run_collision(PARAMS, **args), before)
+
+
+@pytest.mark.parametrize("power", [float("nan"), float("inf"), "1", None, True])
+def test_rejects_a_bad_disk_power(power):
+    with pytest.raises(ValueError, match="disk_power"):
+        jspam.initial_state(PARAMS, n1=5, n2=5, seed=1, disk_power=power)

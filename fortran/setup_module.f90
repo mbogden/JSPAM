@@ -740,7 +740,12 @@ end subroutine perturber_position
 
 
     if (opt.eq.1) then
-      distrb = 1./r1
+!     SIMR: 1/r**disk_power. The original line is kept for disk_power = 1, so its runs are the same bit for bit.
+      if (disk_power .eq. 1.0d0) then
+        distrb = 1./r1
+      else
+        distrb = r1**(-disk_power)
+      endif
     elseif (opt.eq.2) then
       distrb = exp(-r1/rscale(1))
     elseif (opt.eq.3) then
