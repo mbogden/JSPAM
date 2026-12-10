@@ -65,8 +65,18 @@ module df_module
     real (kind=8), dimension(nnn) :: true_rho, true_sigma2
 ! SIMR: dynamical friction's form. 0: Wallin's, strength lnl (the original). 1: Chandrasekhar's standard
 ! formula with this ln_lambda, summed over both galaxies: each is slowed by the other's halo (chandra_drag).
+! 2: the same with each density averaged over the other galaxy's body (overlap_drag). 3: Wallin's intent,
+! mode 1's secondary term alone (his formula with his table mistakes fixed).
     integer (kind=4) :: friction_mode = 0
-    real (kind=8) :: ln_lambda = 3.0d0
+    real (kind=8) :: ln_lambda = 1.0d0
+! SIMR: friction_mode 2's tables against r, the distance between the centers, on n_ov points from 0 to
+! the two edges' sum, for galaxies of mass 1: ov_o, the overlap of the two densities (the integral of
+! rho1 rho2 over all space), and ov_s1, ov_s2, each halo's sigma**2 weighted by the overlap. Rebuilt
+! (init_overlap) when the sizes or the mass model differ from ov_key, what they were built for.
+    integer (kind=4), parameter :: n_ov = 1201
+    real (kind=8), dimension(n_ov) :: ov_o, ov_s1, ov_s2
+    real (kind=8) :: ov_dr = 0.0d0, ov_edge = 0.0d0
+    real (kind=8), dimension(9) :: ov_key = -1.0d0
 !
 !     ----------------------------------------------------------------
 !
@@ -734,6 +744,224 @@ end do
     return
 
   end subroutine chandra_drag
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: the friction of friction_mode 1 to 3 at distance r between the centers and relative speed v:
+!     drag1 slows the primary, drag2 the secondary, and the relative orbit slows by drag1 + drag2.
+!     ----------------------------------------------------------------
+!
+  subroutine friction_drag(r, v, mass1, mass2, drag1, drag2)
+
+    implicit none
+    real (kind=8), intent(in) :: r, v, mass1, mass2
+    real (kind=8), intent(out) :: drag1, drag2
+
+    select case (friction_mode)
+    case (2)
+      call overlap_drag(r, v, mass1, mass2, drag1, drag2)
+    case (3)
+!     Wallin's intent: the secondary in the primary's halo only
+      call chandra_drag(r, v, mass1, mass2, drag1, drag2)
+      drag1 = 0.0d0
+    case default
+      call chandra_drag(r, v, mass1, mass2, drag1, drag2)
+    end select
+
+    return
+
+  end subroutine friction_drag
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: friction_mode 2. Chandrasekhar's formula with each galaxy's m rho, the moving mass times the
+!     halo density at its center, replaced by the halo density averaged over the moving galaxy's mass:
+!     both become the overlap O(r) = m1 m2 ov_o(r), so the two terms differ only in their sigma**2, each
+!     halo's weighted by the overlap. O is largest at r = 0 and 0 once the galaxies no longer overlap.
+!     ----------------------------------------------------------------
+!
+  subroutine overlap_drag(r, v, mass1, mass2, drag1, drag2)
+
+    implicit none
+    real (kind=8), intent(in) :: r, v, mass1, mass2
+    real (kind=8), intent(out) :: drag1, drag2
+    real (kind=8) :: o, s1, s2
+
+    call overlap_terms(r, o, s1, s2)
+    drag2 = chandra_rate(v, 1.0d0, mass1 * mass2 * o, mass1 * s1)
+    drag1 = chandra_rate(v, 1.0d0, mass1 * mass2 * o, mass2 * s2)
+
+    return
+
+  end subroutine overlap_drag
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: the overlap tables at distance r, for galaxies of mass 1 (linear between points, 0 past the
+!     edges' sum), built first if the sizes or the mass model changed. Needs init_distribution's tables.
+!     ----------------------------------------------------------------
+!
+  subroutine overlap_terms(r, o, s1, s2)
+
+    implicit none
+    real (kind=8), intent(in) :: r
+    real (kind=8), intent(out) :: o, s1, s2
+    real (kind=8) :: u, f
+    integer (kind=4) :: i
+
+    call init_overlap(size_scale1, size_scale2)
+    o = 0.0d0
+    s1 = 0.0d0
+    s2 = 0.0d0
+    if (r >= ov_edge) return
+    u = r / ov_dr
+    i = min(int(u) + 1, n_ov - 1)
+    f = u - (i - 1)
+    o  = ov_o(i)  + f * (ov_o(i + 1)  - ov_o(i))
+    s1 = ov_s1(i) + f * (ov_s1(i + 1) - ov_s1(i))
+    s2 = ov_s2(i) + f * (ov_s2(i + 1) - ov_s2(i))
+
+    return
+
+  end subroutine overlap_terms
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: build the overlap tables for galaxies of sizes scale1 and scale2, unless they were built for
+!     these sizes and the current mass model already. For a spherical f, its average over a sphere of
+!     radius a centered at distance r is (Q(r + a) - Q(|r - a|)) / (2 r a), with Q(s) the integral of
+!     f(s') s' ds' from 0 to s; galaxy B is a stack of such spheres, so the integral of f_A g_B over all
+!     space is a sum over B's rows. f_A is rho or rho sigma**2 (the pressure); g_B is rho.
+!     ----------------------------------------------------------------
+!
+  subroutine init_overlap(scale1, scale2)
+
+    implicit none
+    real (kind=8), intent(in) :: scale1, scale2
+    real (kind=8), dimension(9) :: key
+    real (kind=8), dimension(0:2000) :: xu, qrho, qp
+    real (kind=8), dimension(n_ov) :: p12, p21
+    integer (kind=4) :: j, i
+    real (kind=8) :: r
+
+    key = (/ scale1, scale2, mm_lnl, mm_rchalo, mm_mhalo, mm_mbulge, mm_hbulge, mm_hdisk, &
+             dble(mass_normalization) /)
+    if (all(key == ov_key)) return
+
+!   the unit galaxy's cumulative tables: row j's value is at its far end, x = j / 1000, and the center
+!   takes the first row's
+    xu(0) = 0.0d0
+    qrho(0) = 0.0d0
+    qp(0) = 0.0d0
+    do j = 1, 2000
+      xu(j) = j * 1.0d-3
+      qrho(j) = qrho(j - 1) + 0.5d0 * 1.0d-3 * (unit_value(true_rho, j) * xu(j) &
+                + unit_value(true_rho, j - 1) * xu(j - 1))
+      qp(j) = qp(j - 1) + 0.5d0 * 1.0d-3 * (unit_pressure(j) * xu(j) + unit_pressure(j - 1) * xu(j - 1))
+    end do
+
+    ov_edge = 2.0d0 * (scale1 + scale2)
+    ov_dr = ov_edge / (n_ov - 1)
+    do i = 1, n_ov
+      r = (i - 1) * ov_dr
+      ov_o(i) = shell_sum(r, qrho, .true., scale1, 3, scale2)
+      p12(i) = shell_sum(r, qp, .false., scale1, 4, scale2)
+      p21(i) = shell_sum(r, qp, .false., scale2, 4, scale1)
+    end do
+    do i = 1, n_ov
+      if (ov_o(i) > 0.0d0) then
+        ov_s1(i) = p12(i) / ov_o(i)
+        ov_s2(i) = p21(i) / ov_o(i)
+      else
+        ov_s1(i) = 0.0d0
+        ov_s2(i) = 0.0d0
+      end if
+    end do
+    ov_key = key
+
+    return
+
+  contains
+
+!   a unit table's value at x = j / 1000 (the first row's at the center)
+    real (kind=8) function unit_value(table, j)
+      real (kind=8), dimension(nnn), intent(in) :: table
+      integer (kind=4), intent(in) :: j
+      unit_value = table(max(j, 1))
+    end function unit_value
+
+    real (kind=8) function unit_pressure(j)
+      integer (kind=4), intent(in) :: j
+      unit_pressure = true_rho(max(j, 1)) * true_sigma2(max(j, 1))
+    end function unit_pressure
+
+!   Q of galaxy A (size sa, unit table q) at distance s: Q_unit(s / sa) / sa**(pa - 2), constant past the edge
+    real (kind=8) function q_at(q, s, sa, pa)
+      real (kind=8), dimension(0:2000), intent(in) :: q
+      real (kind=8), intent(in) :: s, sa
+      integer (kind=4), intent(in) :: pa
+      real (kind=8) :: u
+      integer (kind=4) :: k
+      u = s / sa * 1000.0d0
+      if (u >= 2000.0d0) then
+        q_at = q(2000)
+      else
+        k = int(u)
+        q_at = q(k) + (u - k) * (q(k + 1) - q(k))
+      end if
+      q_at = q_at / sa**(pa - 2)
+    end function q_at
+
+!   f_A itself at distance s (for r = 0, where the shell average is f_A(a)), 0 past the edge
+    real (kind=8) function f_at(is_rho, s, sa, pa)
+      logical, intent(in) :: is_rho
+      real (kind=8), intent(in) :: s, sa
+      integer (kind=4), intent(in) :: pa
+      real (kind=8) :: u, f0, f1
+      integer (kind=4) :: k
+      u = s / sa * 1000.0d0
+      f_at = 0.0d0
+      if (u >= 2000.0d0) return
+      k = int(u)
+      if (is_rho) then
+        f0 = unit_value(true_rho, k)
+        f1 = unit_value(true_rho, k + 1)
+      else
+        f0 = unit_pressure(k)
+        f1 = unit_pressure(k + 1)
+      end if
+      f_at = (f0 + (u - k) * (f1 - f0)) / sa**pa
+    end function f_at
+
+!   the integral of f_A g_B over all space with the centers r apart: a sum over B's rows, B's density
+!   at each row's middle
+    real (kind=8) function shell_sum(r, q, is_rho, sa, pa, sb)
+      real (kind=8), intent(in) :: r, sa, sb
+      real (kind=8), dimension(0:2000), intent(in) :: q
+      logical, intent(in) :: is_rho
+      integer (kind=4), intent(in) :: pa
+      real (kind=8) :: a, w, avg
+      integer (kind=4) :: k
+      shell_sum = 0.0d0
+      do k = 1, 2000
+        a = (k - 0.5d0) * 1.0d-3 * sb
+        if (k == 1) then
+          w = true_rho(1)
+        else
+          w = 0.5d0 * (true_rho(k - 1) + true_rho(k))
+        end if
+        w = 4.0d0 * pi * a * a * w / (sb * sb * sb) * 1.0d-3 * sb
+        if (w == 0.0d0) cycle
+        if (r == 0.0d0) then
+          avg = f_at(is_rho, a, sa, pa)
+        else
+          avg = (q_at(q, r + a, sa, pa) - q_at(q, abs(r - a), sa, pa)) / (2.0d0 * r * a)
+        end if
+        shell_sum = shell_sum + w * avg
+      end do
+    end function shell_sum
+
+  end subroutine init_overlap
 
 
 

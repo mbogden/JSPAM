@@ -37,9 +37,13 @@ FAR_FORCES = {"wallin": 0, "inverse_square": 1}
 # docs/spam_physics.md in the galactic_tidal_constraints repo for what it is and isn't). "chandrasekhar":
 # Chandrasekhar's standard formula, with the local density and Jeans dispersion ("rho", "sigma2" in
 # `mass_profile`) and ln(Lambda) = `ln_lambda`, summed over both galaxies: the secondary slowed by the
-# primary's halo and the primary by the secondary's, each term ending at that halo's edge.
-FRICTIONS = {"wallin": 0, "chandrasekhar": 1}
-LN_LAMBDA = 3.0  # the default ln(Lambda) for "chandrasekhar"; unused by "wallin"
+# primary's halo and the primary by the secondary's, each term ending at that halo's edge. "overlap": the
+# same, with each galaxy's density at the other's center replaced by its density averaged over the other's
+# body, the overlap of the two (see `overlap_profile`): largest at zero separation, 0 once the galaxies no
+# longer overlap. "wallin_intent": Wallin's formula with his table mistakes fixed, which is "chandrasekhar"'s
+# secondary term alone. All but "wallin" use `ln_lambda`.
+FRICTIONS = {"wallin": 0, "chandrasekhar": 1, "overlap": 2, "wallin_intent": 3}
+LN_LAMBDA = 1.0  # the default ln(Lambda) for every friction but "wallin"
 
 # How far back SPAM's start-time search integrates (fixed in getTStart's call), and its step.
 SEARCH_WINDOW = 30.0
@@ -90,10 +94,11 @@ def run_collision(
             galaxy's own size (`half_mass_radius`, about 0.47), the original. Giving either needs
             far_force="inverse_square".
         far_force: "wallin" (the original) or "inverse_square". See `FAR_FORCES`.
-        friction: "wallin" (the original) or "chandrasekhar". See `FRICTIONS`. With "wallin" the strength
-            is `lnl` in `mass_model`; with "chandrasekhar" it is `ln_lambda`, and `lnl` is unused.
-        ln_lambda: the Coulomb logarithm ln(Lambda) for friction="chandrasekhar" (0 turns friction off).
-            Unused with "wallin".
+        friction: "wallin" (the original), "chandrasekhar", "overlap" or "wallin_intent". See `FRICTIONS`.
+            With "wallin" the strength is `lnl` in `mass_model`; with the others it is `ln_lambda`, and
+            `lnl` is unused.
+        ln_lambda: the Coulomb logarithm ln(Lambda) for every friction but "wallin" (0 turns friction
+            off). Unused with "wallin".
         disk_power: how both disks' particles are spread when a run starts: their surface density falls
             as 1 / r**disk_power, from each disk's inner radius (0.05) to its `rout`. 1 (the default) is the
             original, 1/r, with as many particles in each ring of equal width. 0 is a uniform disk. A
@@ -350,6 +355,36 @@ def mass_profile(mass_model: dict[str, float] | None = None, normalization: str 
     nrows = simr_interface.mass_profile_size()
     names = ("radius", "halo", "disk", "bulge", "total", "force", "rho", "sigma2")
     return dict(zip(names, simr_interface.mass_profile(nrows)))
+
+
+def overlap_profile(
+    r_half1: float | None = None,
+    r_half2: float | None = None,
+    mass_model: dict[str, float] | None = None,
+    normalization: str = "wallin",
+) -> dict[str, np.ndarray]:
+    """The overlap tables friction="overlap" reads, for two galaxies of mass 1 and these sizes.
+
+    Args:
+        r_half1, r_half2: each galaxy's half-mass radius, as in `run_collision`. None: the unit galaxy's.
+        mass_model, normalization: as in `run_collision`.
+
+    Returns:
+        Arrays of shape (1201,): "radius", the distance between the centers (SPAM units), from 0 to the
+        sum of the two edges (2 times each galaxy's size); "overlap", the integral of rho1 rho2 over all
+        space (multiply by mass1 * mass2); "sigma2_1" and "sigma2_2", each halo's velocity dispersion
+        squared weighted by the overlap (multiply by that galaxy's mass), 0 where the overlap is.
+    """
+    _set_mass_model(mass_model, normalization)
+    unit = half_mass_radius(mass_model, normalization)
+    scales = []
+    for r_half in (r_half1, r_half2):
+        if r_half is not None and not r_half > 0:
+            raise ValueError(f"a half-mass radius must be greater than 0: {r_half!r}")
+        scales.append(1.0 if r_half is None else float(r_half) / unit)
+    npts = simr_interface.overlap_profile_size()
+    names = ("radius", "overlap", "sigma2_1", "sigma2_2")
+    return dict(zip(names, simr_interface.overlap_profile(npts, scales[0], scales[1])))
 
 
 def half_mass_radius(mass_model: dict[str, float] | None = None, normalization: str = "wallin") -> float:

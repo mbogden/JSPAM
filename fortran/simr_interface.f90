@@ -60,12 +60,39 @@ contains
   ! mode 0: Wallin's (the original), whose strength is lnl from set_mass_model; coulomb_log is unused.
   ! 1: Chandrasekhar's standard formula with ln(Lambda) = coulomb_log, each galaxy slowed by the other's
   ! halo, from the local density and Jeans dispersion tables; lnl is unused.
+  ! 2: the same, with each density averaged over the other galaxy's body (the overlap of the two).
+  ! 3: Wallin's intent, mode 1's secondary term alone.
   subroutine set_friction(mode, coulomb_log)
     integer, intent(in) :: mode
     real (kind=8), intent(in) :: coulomb_log
     friction_mode = mode
     ln_lambda = coulomb_log
   end subroutine set_friction
+
+  ! Points in the overlap tables (df_module's n_ov).
+  subroutine overlap_profile_size(npts)
+    integer, intent(out) :: npts
+    npts = n_ov
+  end subroutine overlap_profile_size
+
+  ! The overlap tables friction 2 reads, for galaxies of mass 1 and sizes scale1, scale2 (multiples of
+  ! the unit galaxy's), from the current mass model: radius, the distance between the centers (SPAM
+  ! units), from 0 to the edges' sum; overlap, the integral of rho1 rho2 over all space; sigma2_1 and
+  ! sigma2_2, each halo's sigma**2 weighted by the overlap (0 where the overlap is).
+  subroutine overlap_profile(npts, scale1, scale2, radius, overlap, sigma2_1, sigma2_2)
+    integer, intent(in) :: npts
+    real (kind=8), intent(in) :: scale1, scale2
+    real (kind=8), dimension(npts), intent(out) :: radius, overlap, sigma2_1, sigma2_2
+    integer :: i
+    call INIT_DISTRIBUTION
+    call init_overlap(scale1, scale2)
+    do i = 1, npts
+      radius(i) = (i - 1) * ov_dr
+    end do
+    overlap = ov_o(1:npts)
+    sigma2_1 = ov_s1(1:npts)
+    sigma2_2 = ov_s2(1:npts)
+  end subroutine overlap_profile
 
   ! Set how both disks' particles are spread, for every run after this until set again: their surface
   ! density falls as 1/r**power between the disk's inner and outer radius. 1: the original, 1/r. 0: uniform.

@@ -455,10 +455,10 @@ end subroutine perturber_position
     v1  = sqrt(v21)
 
 
-  if (friction_mode == 1) then
-! SIMR: Chandrasekhar's friction on both galaxies (chandra_drag); the relative orbit slows by their sum.
+  if (friction_mode /= 0) then
+! SIMR: friction_mode 1 to 3 (friction_drag); the relative orbit slows by drag1 + drag2.
 ! The sign matches Wallin's c3 below: this path runs with the velocities reversed, so it undoes the drag.
-    call chandra_drag(r1, v1, mass1, mass2, drag1, drag2)
+    call friction_drag(r1, v1, mass1, mass2, drag1, drag2)
     c3 = -(drag1 + drag2)
   else
     xvalue = v1 / df_sigma

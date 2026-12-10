@@ -691,3 +691,109 @@ def test_friction_does_not_leak_into_the_next_run():
 def test_rejects_bad_frictions(args):
     with pytest.raises(ValueError, match="friction|ln_lambda"):
         jspam.timing(PARAMS, **args)
+
+
+# ---- friction "overlap" and "wallin_intent" (CHAR-1 step 2b) ----
+
+def _overlap_reference(f_unit, s_a, pow_a, g_unit, s_b, pow_b, r):
+    """The integral of f_A(x) g_B(x - r) over all space, in numpy, as init_overlap builds it: galaxy B as
+    a stack of spheres, each sphere's average of f_A from the cumulative table Q(s) = int f(s') s' ds'."""
+    x_row = np.arange(1, 2001) * 1e-3
+    xs = np.r_[0.0, x_row] * s_a
+    f = np.r_[f_unit[0], f_unit[:2000]] / s_a**pow_a
+    q = np.r_[0.0, np.cumsum(0.5 * (f[1:] * xs[1:] + f[:-1] * xs[:-1]) * np.diff(xs))]
+    a = (np.arange(2000) + 0.5) * 1e-3 * s_b
+    w = 4 * np.pi * a**2 * np.interp(a / s_b, x_row, g_unit[:2000]) / s_b**pow_b * 1e-3 * s_b
+    out = []
+    for ri in r:
+        if ri == 0:
+            out.append(np.sum(w * np.interp(a, xs, f, right=0.0)))
+        else:
+            out.append(np.sum(w * (np.interp(ri + a, xs, q) - np.interp(np.abs(ri - a), xs, q)) / (2 * ri * a)))
+    return np.array(out)
+
+
+@pytest.mark.parametrize("r_halfs", [(None, None), (0.6, 0.3)])
+def test_overlap_tables_match_their_numpy_version(r_halfs):
+    unit = jspam.half_mass_radius()
+    s1, s2 = [1.0 if h is None else h / unit for h in r_halfs]
+    table = jspam.overlap_profile(*r_halfs)
+    profile = jspam.mass_profile()
+    rho, pressure = profile["rho"], profile["rho"] * profile["sigma2"]
+    np.testing.assert_allclose(table["radius"][-1], 2 * (s1 + s2), rtol=1e-12)
+    r = table["radius"][::50]
+    o = _overlap_reference(rho, s1, 3, rho, s2, 3, r)
+    np.testing.assert_allclose(table["overlap"][::50], o, rtol=1e-9, atol=1e-15)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        s12 = np.where(o > 0, _overlap_reference(pressure, s1, 4, rho, s2, 3, r) / o, 0.0)
+        s21 = np.where(o > 0, _overlap_reference(pressure, s2, 4, rho, s1, 3, r) / o, 0.0)
+    np.testing.assert_allclose(table["sigma2_1"][::50], s12, rtol=1e-9, atol=1e-15)
+    np.testing.assert_allclose(table["sigma2_2"][::50], s21, rtol=1e-9, atol=1e-15)
+
+
+@pytest.mark.parametrize("r_halfs", [(None, None), (0.6, 0.3)])
+def test_overlap_is_largest_at_0_falls_steadily_and_holds_both_masses(r_halfs):
+    table = jspam.overlap_profile(*r_halfs)
+    r, o = table["radius"], table["overlap"]
+    assert o[0] == o.max() and o[-1] == 0.0
+    assert np.all(np.diff(o) <= 1e-12 * o[0])
+    # all of galaxy 1 against all of galaxy 2: the integral over every separation is the product of their
+    # masses, each the density table's (just under 1 with Wallin's normalization)
+    rho = jspam.mass_profile()["rho"][:2000]
+    x = np.arange(1, 2001) * 1e-3
+    mass = np.trapezoid(np.r_[0.0, 4 * np.pi * x**2 * rho], np.r_[0.0, x])
+    assert 0.99 < mass < 1.0
+    np.testing.assert_allclose(np.trapezoid(4 * np.pi * r**2 * o, r), mass**2, rtol=1e-3)
+
+
+def test_overlap_of_a_tiny_galaxy_is_the_density_at_its_center():
+    unit = jspam.half_mass_radius()
+    table = jspam.overlap_profile(None, 0.005 * unit)
+    rho = jspam.mass_profile()["rho"][:2000]
+    x = np.arange(1, 2001) * 1e-3
+    mass = np.trapezoid(np.r_[0.0, 4 * np.pi * x**2 * rho], np.r_[0.0, x])  # the tiny galaxy's mass
+    for r in (0.3, 0.7, 1.2, 1.8):
+        here = rho[int(round(r * 1000)) - 1]  # row j's value is at r = j / 1000
+        np.testing.assert_allclose(np.interp(r, table["radius"], table["overlap"]), mass * here, rtol=5e-4)
+
+
+def test_overlap_matches_monte_carlo():
+    """Independent of the shell formula: the overlap is the mean of galaxy 1's density over galaxy 2's
+    mass, sampled from galaxy 2's density with random directions."""
+    table = jspam.overlap_profile(None, None)
+    rho = jspam.mass_profile()["rho"][:2000]
+    x = np.r_[0.0, np.arange(1, 2001) * 1e-3]
+    dens = np.r_[rho[0], rho]
+    mass = np.r_[0.0, np.cumsum(0.5 * np.diff(x) * (4 * np.pi * x[1:] ** 2 * dens[1:] + 4 * np.pi * x[:-1] ** 2 * dens[:-1]))]
+    rng = np.random.default_rng(3)
+    a = np.interp(rng.random(400_000), mass / mass[-1], x)
+    mu = rng.uniform(-1.0, 1.0, a.size)
+    for r in (0.5, 1.0, 2.0):
+        values = np.interp(np.sqrt(r * r + a * a + 2 * r * a * mu), x, dens, right=0.0)
+        error = values.std() / np.sqrt(values.size)
+        assert abs(values.mean() - np.interp(r, table["radius"], table["overlap"])) < 4 * error
+
+
+@pytest.mark.parametrize("friction", ["overlap", "wallin_intent"])
+def test_new_frictions_change_a_close_encounter_and_undo_going_back(friction):
+    args = dict(t_start=-5.0, friction=friction, **INVERSE_SQUARE)
+    off = jspam.run_orbit(CLOSE_PARAMS, ln_lambda=0.0, **args)
+    on = jspam.run_orbit(CLOSE_PARAMS, **args)
+    assert np.abs(off[1000, :3] - on[1000, :3]).max() > 1e-4
+    # Compared now, at t = 0: a run goes 1 to 2 steps past now, and the model is at r = 2.9, inside the
+    # edges' sum (4), so "overlap" still acts in those last steps.
+    now = np.argmin(np.abs(on[:, 6]))
+    np.testing.assert_allclose(on[now, :6], off[now, :6], atol=1e-8)
+    chandra = jspam.run_orbit(CLOSE_PARAMS, ln_lambda=0.0, **CHANDRA, t_start=-5.0)
+    np.testing.assert_array_equal(off, chandra)  # ln_lambda 0: no friction in any of them
+
+
+def test_overlap_tables_follow_the_sizes_and_the_mass_model():
+    """Each run rebuilds the tables when the sizes or the mass model differ from the last ones built."""
+    args = dict(friction="overlap", **INVERSE_SQUARE)
+    before = jspam.run_orbit(CLOSE_PARAMS, **args)
+    jspam.run_orbit(CLOSE_PARAMS, r_half1=0.6, r_half2=0.3, **args)
+    jspam.run_orbit(CLOSE_PARAMS, mass_model={"m_halo": 3.0}, **args)
+    jspam.overlap_profile(0.2, 0.9)
+    np.testing.assert_array_equal(jspam.run_orbit(CLOSE_PARAMS, **args), before)
+    assert not np.array_equal(jspam.run_orbit(CLOSE_PARAMS, r_half1=0.6, r_half2=0.3, **args), before)
