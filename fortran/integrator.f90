@@ -315,12 +315,14 @@ subroutine diffeq_nbi(x)
 
 
   if (friction_mode == 1) then
-! SIMR: Chandrasekhar's friction on both galaxies. The primary is held at the origin, so its deceleration
-! drag1 (along +v, against its own velocity relative to the secondary) appears as -drag1 on every
-! particle, like the gravity frame term a3: the primary's disk gets drag1 against v, and the secondary's
-! disk and center get drag1 + drag2, their own drag plus the frame's.
+! SIMR: Chandrasekhar's friction on both galaxies. Friction is the pull of a wake on a whole galaxy, so
+! each galaxy's disk slows with its center (as in Wallin's, where the secondary's disk gets its drag).
+! The primary is held at the origin, so the frame subtracts the primary's deceleration (drag1, along +v)
+! from every particle: the primary's disk feels its own drag minus the frame's, nothing; the secondary's
+! disk and center feel drag2 plus the frame's drag1. Unlike gravity's frame term a3, nothing is left on
+! the primary's disk, because each of its particles is slowed exactly as its center is.
     call chandra_drag(rn(1), v1, m1, m2, drag1, drag2)
-    c3n(1:pn1) = drag1
+    c3n(1:pn1) = 0.0d0
     c3n(pn1+1:n) = drag1 + drag2
   else
     xvalue = v1 / df_sigma
