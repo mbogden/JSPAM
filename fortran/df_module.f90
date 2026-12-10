@@ -63,6 +63,10 @@ module df_module
 ! row by row like the other tables, and 0 past the edge. Built from new_mass, the mass the gravity uses.
 ! Wallin's friction reads new_rho and new_vr2 instead, which are neither (see docs/spam_physics.md).
     real (kind=8), dimension(nnn) :: true_rho, true_sigma2
+! SIMR: dynamical friction's form. 0: Wallin's, strength lnl (the original). 1: Chandrasekhar's standard
+! formula with this ln_lambda, summed over both galaxies: each is slowed by the other's halo (chandra_drag).
+    integer (kind=4) :: friction_mode = 0
+    real (kind=8) :: ln_lambda = 3.0d0
 !
 !     ----------------------------------------------------------------
 !
@@ -655,6 +659,81 @@ end do
     return
 
   end subroutine df_friction
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: the local density and Jeans sigma**2 at distance rin from the center of a galaxy of mass 1
+!     whose size is scale times the unit galaxy's (rho falls as 1/scale**3, sigma**2 as 1/scale).
+!     Both are 0 past its edge. Multiply both by the galaxy's mass.
+!     ----------------------------------------------------------------
+!
+  subroutine chandra_terms(rin, scale, sigma2, rho)
+
+    implicit none
+    real (kind=8), intent(in) :: rin
+    real (kind=8), intent(in) :: scale
+    real (kind=8), intent(out) :: sigma2, rho
+    integer (kind=4) :: ival
+
+    ival = df_index(rin / scale, scale)
+    sigma2 = true_sigma2(ival) / scale
+    rho    = true_rho(ival) / (scale * scale * scale)
+
+    return
+
+  end subroutine chandra_terms
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: Chandrasekhar's dynamical friction, with G = 1, for a body of mass m moving at speed v
+!     through a halo of local density rho and velocity dispersion sigma**2 (isotropic Maxwellian):
+!         4 pi ln_lambda m rho / v**2 * [erf(X) - 2X/sqrt(pi) exp(-X**2)],   X = v / sqrt(2 sigma**2)
+!     The size of the deceleration; it points against the body's velocity relative to the halo.
+!     ----------------------------------------------------------------
+!
+  real (kind=8) function chandra_rate(v, m, rho, sigma2)
+
+    implicit none
+    real (kind=8), intent(in) :: v, m, rho, sigma2
+    real (kind=8) :: x, b
+
+    chandra_rate = 0.0d0
+    if (rho <= 0.0d0 .or. v <= 0.0d0) return
+    if (sigma2 > 0.0d0) then
+      x = v / sqrt(2.0d0 * sigma2)
+      b = erf(x) - 2.0d0 * x / sqrt(pi) * exp(-x * x)
+    else
+      b = 1.0d0   ! a cold halo: every halo particle is slower than the body
+    end if
+    chandra_rate = 4.0d0 * pi * ln_lambda * m * rho * b / (v * v)
+
+    return
+
+  end function chandra_rate
+
+!
+!     ----------------------------------------------------------------
+!     SIMR: friction_mode 1. At distance r between the centers and relative speed v, the deceleration of
+!     each galaxy by the other's halo: drag2 for the secondary in the primary's halo, drag1 for the
+!     primary in the secondary's halo. Each halo is the unit galaxy at that galaxy's mass and size, so
+!     each term ends at its own galaxy's edge. The relative orbit slows by drag1 + drag2.
+!     ----------------------------------------------------------------
+!
+  subroutine chandra_drag(r, v, mass1, mass2, drag1, drag2)
+
+    implicit none
+    real (kind=8), intent(in) :: r, v, mass1, mass2
+    real (kind=8), intent(out) :: drag1, drag2
+    real (kind=8) :: sigma2, rho
+
+    call chandra_terms(r, size_scale1, sigma2, rho)
+    drag2 = chandra_rate(v, mass2, mass1 * rho, mass1 * sigma2)
+    call chandra_terms(r, size_scale2, sigma2, rho)
+    drag1 = chandra_rate(v, mass1, mass2 * rho, mass2 * sigma2)
+
+    return
+
+  end subroutine chandra_drag
 
 
 

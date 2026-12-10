@@ -56,6 +56,17 @@ contains
     far_force_mode = far_force
   end subroutine set_galaxy_sizes
 
+  ! Set dynamical friction's form, for every run after this until set again.
+  ! mode 0: Wallin's (the original), whose strength is lnl from set_mass_model; coulomb_log is unused.
+  ! 1: Chandrasekhar's standard formula with ln(Lambda) = coulomb_log, each galaxy slowed by the other's
+  ! halo, from the local density and Jeans dispersion tables; lnl is unused.
+  subroutine set_friction(mode, coulomb_log)
+    integer, intent(in) :: mode
+    real (kind=8), intent(in) :: coulomb_log
+    friction_mode = mode
+    ln_lambda = coulomb_log
+  end subroutine set_friction
+
   ! Set how both disks' particles are spread, for every run after this until set again: their surface
   ! density falls as 1/r**power between the disk's inner and outer radius. 1: the original, 1/r. 0: uniform.
   subroutine set_disk_power(power)

@@ -644,3 +644,50 @@ def test_wallin_friction_is_unchanged():
     assert sorted(now) == sorted(saved.files)
     for name in saved.files:
         np.testing.assert_array_equal(now[name], saved[name], err_msg=name)
+
+
+CHANDRA = {"friction": "chandrasekhar", **INVERSE_SQUARE}
+
+
+def test_wallin_friction_is_the_default():
+    default = jspam.run_collision(CLOSE_PARAMS, n1=10, n2=5, seed=1)
+    explicit = jspam.run_collision(CLOSE_PARAMS, n1=10, n2=5, seed=1, friction="wallin", ln_lambda=7.0)
+    np.testing.assert_array_equal(default, explicit)  # ln_lambda is unused by Wallin's
+
+
+def test_chandrasekhar_with_ln_lambda_0_is_no_friction():
+    off = jspam.run_collision(CLOSE_PARAMS, n1=10, n2=5, seed=1, ln_lambda=0.0, **CHANDRA)
+    wallin_off = jspam.run_collision(CLOSE_PARAMS, n1=10, n2=5, seed=1, mass_model={"lnl": 0.0}, **INVERSE_SQUARE)
+    np.testing.assert_array_equal(off, wallin_off)
+
+
+def test_chandrasekhar_changes_a_close_encounter_and_ignores_lnl():
+    """A run is placed by going back from now and then forward, so every orbit ends at the model's
+    position: friction shows in between. Going back undoes the new drag, so the end matches to round-off."""
+    args = dict(t_start=-5.0, **CHANDRA)  # inside r = 2 from about -7.5 to -3.2
+    off = jspam.run_orbit(CLOSE_PARAMS, ln_lambda=0.0, **args)
+    on = jspam.run_orbit(CLOSE_PARAMS, **args)
+    assert np.abs(off[1000, :3] - on[1000, :3]).max() > 1e-3
+    np.testing.assert_allclose(on[-1, :6], off[-1, :6], atol=1e-8)
+    np.testing.assert_array_equal(jspam.run_orbit(CLOSE_PARAMS, mass_model={"lnl": 0.5}, **args), on)
+
+
+def test_chandrasekhar_reaches_the_start_time_search():
+    off = jspam.search_orbit(CLOSE_PARAMS, ln_lambda=0.0, **CHANDRA)
+    on = jspam.search_orbit(CLOSE_PARAMS, **CHANDRA)
+    assert not np.array_equal(off, on)
+    assert jspam.timing(CLOSE_PARAMS, **CHANDRA) != jspam.timing(CLOSE_PARAMS, ln_lambda=0.0, **CHANDRA)
+
+
+def test_friction_does_not_leak_into_the_next_run():
+    before = jspam.run_orbit(CLOSE_PARAMS)
+    jspam.run_orbit(CLOSE_PARAMS, friction="chandrasekhar", ln_lambda=10.0)
+    np.testing.assert_array_equal(jspam.run_orbit(CLOSE_PARAMS), before)
+
+
+@pytest.mark.parametrize(
+    "args", [{"friction": "standard"}, {"ln_lambda": -1.0}, {"ln_lambda": float("nan")}, {"ln_lambda": "3"}]
+)
+def test_rejects_bad_frictions(args):
+    with pytest.raises(ValueError, match="friction|ln_lambda"):
+        jspam.timing(PARAMS, **args)

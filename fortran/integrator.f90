@@ -260,7 +260,8 @@ subroutine diffeq_nbi(x)
   real (kind=8) :: df_sigma, df_rho
   real (kind=8) :: c1, c2, xvalue, v1, v21
   real (kind=8) :: sqrtpi
-    
+  real (kind=8) :: drag1, drag2   ! SIMR: friction_mode 1
+
   sqrtpi = sqrt(pi)
 
   n = size(x,1)
@@ -313,6 +314,15 @@ subroutine diffeq_nbi(x)
     v1  = sqrt(v21)
 
 
+  if (friction_mode == 1) then
+! SIMR: Chandrasekhar's friction on both galaxies. The primary is held at the origin, so its deceleration
+! drag1 (along +v, against its own velocity relative to the secondary) appears as -drag1 on every
+! particle, like the gravity frame term a3: the primary's disk gets drag1 against v, and the secondary's
+! disk and center get drag1 + drag2, their own drag plus the frame's.
+    call chandra_drag(rn(1), v1, m1, m2, drag1, drag2)
+    c3n(1:pn1) = drag1
+    c3n(pn1+1:n) = drag1 + drag2
+  else
     xvalue = v1 / df_sigma
     c1 = erf(xvalue) - 2.0d0 * xvalue / SqrtPI * exp(-xvalue*xvalue)
 
@@ -320,6 +330,7 @@ subroutine diffeq_nbi(x)
     c2  = 4.0d0 * pi * m2 * lnl / v21
     c3n(1:n-1) = 0.0d0
     c3n(pn1+1:n)  = c1 * c2 * df_rho
+  end if
 
 !    c3 = 0.0d0
 

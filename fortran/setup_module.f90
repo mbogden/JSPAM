@@ -420,6 +420,7 @@ end subroutine perturber_position
     real (kind=8) :: df_force1, df_force2
     real (kind=8) :: df_sigma, df_rho
     real (kind=8) :: ee1, ee2
+    real (kind=8) :: drag1, drag2   ! SIMR: friction_mode 1
 
 !   fix to eliminate a compilation warning message for unused variables
     ee1 = eps1
@@ -454,13 +455,20 @@ end subroutine perturber_position
     v1  = sqrt(v21)
 
 
+  if (friction_mode == 1) then
+! SIMR: Chandrasekhar's friction on both galaxies (chandra_drag); the relative orbit slows by their sum.
+! The sign matches Wallin's c3 below: this path runs with the velocities reversed, so it undoes the drag.
+    call chandra_drag(r1, v1, mass1, mass2, drag1, drag2)
+    c3 = -(drag1 + drag2)
+  else
     xvalue = v1 / df_sigma
     c1 = erf(xvalue) - 2.0d0 * xvalue / SqrtPI * exp(-xvalue*xvalue)
 
 
 ! df formula with G=1
     c2 = -4.0d0 * pi * mass2 * lnl / v21
-    c3 = c1 * c2 * df_rho    
+    c3 = c1 * c2 * df_rho
+  end if
 
 
     f(1) = x(4)

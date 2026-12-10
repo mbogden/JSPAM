@@ -33,6 +33,14 @@ NORMALIZATIONS = {"wallin": 0, "total": 1}
 # "inverse_square": it falls as 1/r**2 from the edge, at every distance.
 FAR_FORCES = {"wallin": 0, "inverse_square": 1}
 
+# Dynamical friction's form. "wallin": the original, strength `lnl` in the mass model (see
+# docs/spam_physics.md in the galactic_tidal_constraints repo for what it is and isn't). "chandrasekhar":
+# Chandrasekhar's standard formula, with the local density and Jeans dispersion ("rho", "sigma2" in
+# `mass_profile`) and ln(Lambda) = `ln_lambda`, summed over both galaxies: the secondary slowed by the
+# primary's halo and the primary by the secondary's, each term ending at that halo's edge.
+FRICTIONS = {"wallin": 0, "chandrasekhar": 1}
+LN_LAMBDA = 3.0  # the default ln(Lambda) for "chandrasekhar"; unused by "wallin"
+
 # How far back SPAM's start-time search integrates (fixed in getTStart's call), and its step.
 SEARCH_WINDOW = 30.0
 STEP = 0.001
@@ -54,6 +62,8 @@ def run_collision(
     r_half2: float | None = None,
     far_force: str = "wallin",
     disk_power: float = 1.0,
+    friction: str = "wallin",
+    ln_lambda: float = LN_LAMBDA,
 ) -> np.ndarray:
     """Run one collision and return the final state of every particle.
 
@@ -80,6 +90,10 @@ def run_collision(
             galaxy's own size (`half_mass_radius`, about 0.47), the original. Giving either needs
             far_force="inverse_square".
         far_force: "wallin" (the original) or "inverse_square". See `FAR_FORCES`.
+        friction: "wallin" (the original) or "chandrasekhar". See `FRICTIONS`. With "wallin" the strength
+            is `lnl` in `mass_model`; with "chandrasekhar" it is `ln_lambda`, and `lnl` is unused.
+        ln_lambda: the Coulomb logarithm ln(Lambda) for friction="chandrasekhar" (0 turns friction off).
+            Unused with "wallin".
         disk_power: how both disks' particles are spread when a run starts: their surface density falls
             as 1 / r**disk_power, from each disk's inner radius (0.05) to its `rout`. 1 (the default) is the
             original, 1/r, with as many particles in each ring of equal width. 0 is a uniform disk. A
@@ -94,6 +108,7 @@ def run_collision(
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_friction(friction, ln_lambda)
     _set_disk_power(disk_power)
     _set_start(t_start)
     _seed(seed)
@@ -117,6 +132,8 @@ def run_snapshots(
     r_half2: float | None = None,
     far_force: str = "wallin",
     disk_power: float = 1.0,
+    friction: str = "wallin",
+    ln_lambda: float = LN_LAMBDA,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Run one collision and return every particle at several moments of the same run.
 
@@ -146,7 +163,7 @@ def run_snapshots(
         raise ValueError(f"times must be a list of at least one time, got shape {times.shape}")
     if np.any(np.diff(times) < 0):
         raise ValueError("times must be in increasing order")
-    run = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force)
+    run = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force, friction, ln_lambda)
     start, n_steps = run["t_start"], run["n_steps"]
     if not np.all(np.isfinite(times)) or times[0] < start - 0.5 * STEP:
         raise ValueError(f"times must be finite and not before the run's start ({start:.6g}): {times[0]!r}")
@@ -157,6 +174,7 @@ def run_snapshots(
     steps = np.maximum.accumulate(steps)  # a time just after 0 can't land before a full run's end
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_friction(friction, ln_lambda)
     _set_disk_power(disk_power)
     _set_start(t_start)
     _seed(seed)
@@ -179,6 +197,8 @@ def initial_state(
     r_half2: float | None = None,
     far_force: str = "wallin",
     disk_power: float = 1.0,
+    friction: str = "wallin",
+    ln_lambda: float = LN_LAMBDA,
 ) -> np.ndarray:
     """Set up one collision and return every particle at the start, before any step.
 
@@ -193,6 +213,7 @@ def initial_state(
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_friction(friction, ln_lambda)
     _set_disk_power(disk_power)
     _set_start(t_start, allow_now=True)
     _seed(seed)
@@ -208,6 +229,8 @@ def timing(
     r_half1: float | None = None,
     r_half2: float | None = None,
     far_force: str = "wallin",
+    friction: str = "wallin",
+    ln_lambda: float = LN_LAMBDA,
 ) -> dict[str, float | int | bool]:
     """When a run starts, how many steps it takes, and what the start-time search found.
 
@@ -227,6 +250,7 @@ def timing(
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_friction(friction, ln_lambda)
     _set_start(t_start)
     start, n_steps, fallback, search = simr_interface.get_timing(params, potential)
     return {
@@ -250,6 +274,8 @@ def run_orbit(
     r_half1: float | None = None,
     r_half2: float | None = None,
     far_force: str = "wallin",
+    friction: str = "wallin",
+    ln_lambda: float = LN_LAMBDA,
 ) -> np.ndarray:
     """The secondary galaxy's center at every step of a run, with no particles.
 
@@ -263,11 +289,12 @@ def run_orbit(
     """
     params = _check_params(params)
     if n_steps is None:
-        n_steps = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force)[
+        n_steps = timing(params, potential, mass_model, normalization, t_start, r_half1, r_half2, far_force, friction, ln_lambda)[
             "n_steps"
         ]
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_friction(friction, ln_lambda)
     _set_start(t_start)
     return simr_interface.run_orbit(params, potential, n_steps)
 
@@ -280,6 +307,8 @@ def search_orbit(
     r_half1: float | None = None,
     r_half2: float | None = None,
     far_force: str = "wallin",
+    friction: str = "wallin",
+    ln_lambda: float = LN_LAMBDA,
 ) -> np.ndarray:
     """The path SPAM's start-time search integrates: the secondary's center from now back to -30.
 
@@ -293,6 +322,7 @@ def search_orbit(
     params = _check_params(params)
     _set_mass_model(mass_model, normalization)
     _set_sizes(r_half1, r_half2, far_force, mass_model, normalization)
+    _set_friction(friction, ln_lambda)
     nmax = int(SEARCH_WINDOW / STEP) + 3
     path, nrows = simr_interface.search_orbit(params, potential, nmax)
     return path[:nrows].copy()
@@ -417,6 +447,16 @@ def _set_sizes(
                 raise ValueError(f"a half-mass radius must be greater than 0: {r_half!r}")
             scales[i] = float(r_half) / unit
     simr_interface.set_galaxy_sizes(scales[0], scales[1], FAR_FORCES[far_force])
+
+
+def _set_friction(friction: str, ln_lambda: float) -> None:
+    """Set dynamical friction's form in the Fortran. Called before every run, like `_set_sizes`."""
+    if friction not in FRICTIONS:
+        raise ValueError(f"friction must be one of {list(FRICTIONS)}: {friction!r}")
+    if isinstance(ln_lambda, bool) or not isinstance(ln_lambda, (int, float, np.integer, np.floating)) \
+            or not np.isfinite(ln_lambda) or ln_lambda < 0:
+        raise ValueError(f"ln_lambda must be a finite number of at least 0: {ln_lambda!r}")
+    simr_interface.set_friction(FRICTIONS[friction], float(ln_lambda))
 
 
 def _set_disk_power(disk_power: float) -> None:
