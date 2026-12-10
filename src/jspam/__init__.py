@@ -311,10 +311,14 @@ def mass_profile(mass_model: dict[str, float] | None = None, normalization: str 
         Arrays of shape (10000,), one row per table entry: "radius" (SPAM distance units, where the
         integrator picks that row), enclosed mass of "halo", "disk", "bulge" and "total" (for a galaxy
         of mass 1 in the 22 parameters), and "force", the acceleration a particle feels there.
+        "rho" and "sigma2": the local density, dM/dr / (4 pi r**2), and the isotropic Jeans velocity
+        dispersion squared, for a standard dynamical friction formula; both 0 past the edge (r = 2), and
+        each row's value is at the row's far end, radius + 0.001. Wallin's friction reads other tables,
+        which aren't these.
     """
     _set_mass_model(mass_model, normalization)
     nrows = simr_interface.mass_profile_size()
-    names = ("radius", "halo", "disk", "bulge", "total", "force")
+    names = ("radius", "halo", "disk", "bulge", "total", "force", "rho", "sigma2")
     return dict(zip(names, simr_interface.mass_profile(nrows)))
 
 

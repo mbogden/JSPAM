@@ -59,6 +59,10 @@ module df_module
 ! SIMR: how the disk particles are spread: their surface density falls as 1/r**disk_power (distrb, option 1).
 ! 1 is the original, 1/r. 0 is a uniform disk. Only where the particles start changes; they have no mass.
     real (kind=8) :: disk_power = 1.0d0
+! SIMR: the unit galaxy's local density and isotropic Jeans velocity dispersion (sigma**2), in SPAM units,
+! row by row like the other tables, and 0 past the edge. Built from new_mass, the mass the gravity uses.
+! Wallin's friction reads new_rho and new_vr2 instead, which are neither (see docs/spam_physics.md).
+    real (kind=8), dimension(nnn) :: true_rho, true_sigma2
 !
 !     ----------------------------------------------------------------
 !
@@ -110,6 +114,7 @@ CONTAINS
 
     integer (kind=4) :: j, nmax, k, nmerge, ntotal, jj
     real (kind=8) :: norm
+    real (kind=8) :: rsp, drsp, dmdr   ! SIMR: for true_rho and true_sigma2
 
 
 
@@ -490,6 +495,34 @@ end do
 
 pscale = 1.0d0
 edge_row = nmax   ! SIMR: all the mass is inside this row
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! SIMR: the local density and the Jeans sigma**2, in SPAM units (distance rad / rs_internal, G = 1), for
+! a galaxy of mass 1. rho = (dM/dr) / (4 pi r**2), by central differences of new_mass, and
+! rho sigma**2 = the integral from r to the edge of rho M / r**2 dr (isotropic Jeans equation, with
+! no pressure at the edge), by the trapezoid rule. Both are 0 past the edge.
+true_rho = 0.0d0
+true_sigma2 = 0.0d0
+drsp = (rad(2) - rad(1)) / rs_internal
+do j = 1, nmax
+  rsp = rad(j) / rs_internal
+  if (j == 1) then
+    dmdr = (new_mass(2) - new_mass(1)) / drsp
+  else if (j == nmax) then
+    dmdr = (new_mass(nmax) - new_mass(nmax - 1)) / drsp
+  else
+    dmdr = (new_mass(j + 1) - new_mass(j - 1)) / (2.0d0 * drsp)
+  end if
+  true_rho(j) = max(dmdr, 0.0d0) / (4.0d0 * pi * rsp * rsp)
+end do
+p = 0.0d0
+do j = nmax - 1, 1, -1
+  rsp = rad(j) / rs_internal
+  p = p + 0.5d0 * (rad(j + 1) - rad(j)) / rs_internal * &
+      ( true_rho(j) * new_mass(j) / rsp**2 + true_rho(j + 1) * new_mass(j + 1) / (rad(j + 1) / rs_internal)**2 )
+  if (true_rho(j) > 0.0d0) true_sigma2(j) = p / true_rho(j)
+end do
 
 
 

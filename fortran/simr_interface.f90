@@ -87,9 +87,11 @@ contains
   ! integrator reads them: radius is the distance (SPAM units) at which df_index picks each row, and
   ! force is what a particle feels there. Masses are enclosed, for a galaxy of mass 1 in the 22
   ! parameters. With r_scale other than 10, the rows no longer match the table's own radii (Wallin's).
-  subroutine mass_profile(nrows, radius, m_halo, m_disk, m_bulge, m_total, force)
+  ! rho and sigma2 are the local density and Jeans sigma**2 the "chandrasekhar" friction reads (SPAM units).
+  subroutine mass_profile(nrows, radius, m_halo, m_disk, m_bulge, m_total, force, rho, sigma2)
     integer, intent(in) :: nrows
     real (kind=8), dimension(nrows), intent(out) :: radius, m_halo, m_disk, m_bulge, m_total, force
+    real (kind=8), dimension(nrows), intent(out) :: rho, sigma2
     integer :: j
     call INIT_DISTRIBUTION
     ! df_index: row = int(r * rs_internal / 100 * nnn) + 1, so row j starts at this distance
@@ -101,6 +103,8 @@ contains
     m_bulge = mass_bulge(1:nrows)
     m_total = mass_total(1:nrows)
     force = acceleration_particle(1:nrows) * rs_internal * rs_internal
+    rho = true_rho(1:nrows)
+    sigma2 = true_sigma2(1:nrows)
   end subroutine mass_profile
 
   ! Run one collision and return every particle at the end.

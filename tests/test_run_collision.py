@@ -413,6 +413,47 @@ def test_friction_reaches_as_far_as_the_primarys_size():
     assert not lnl_changes_the_orbit(r_half2=2 * half)  # the secondary's size doesn't move the primary's edge
 
 
+def test_local_density_holds_the_mass():
+    """rho is the local density: 4 pi r**2 rho, summed out to r, gives back the enclosed mass that the
+    gravity uses (force * r**2, which the original smooths inside r = 0.05)."""
+    profile = jspam.mass_profile(**TOTAL)
+    r = profile["radius"][:2000] + 0.001  # each row's value is at its far end
+    enclosed = np.cumsum(4 * np.pi * r**2 * profile["rho"][:2000] * 0.001)
+    gravity_mass = profile["force"][:2000] * r**2
+    rows = np.array([100, 300, 469, 1000, 1500, 1998])
+    # central differences telescope: the sum to row j is the mass halfway between rows j and j + 1
+    halfway = 0.5 * (gravity_mass[rows] + gravity_mass[rows + 1])
+    np.testing.assert_allclose(enclosed[rows], halfway, rtol=2e-4)
+    np.testing.assert_allclose(gravity_mass[rows[1:]], profile["total"][rows[1:]], rtol=1e-6)  # table rounding
+    np.testing.assert_array_equal(profile["rho"][2000:], 0.0)
+    assert (profile["rho"][:2000] > 0).all()
+
+
+def test_jeans_dispersion_obeys_the_jeans_equation():
+    """d(rho sigma**2)/dr = -rho M / r**2, and sigma**2 is 0 at the edge and past it."""
+    profile = jspam.mass_profile(**TOTAL)
+    r = profile["radius"][:2000] + 0.001
+    rho, sigma2, mass = profile["rho"][:2000], profile["sigma2"][:2000], profile["total"][:2000]
+    pressure = rho * sigma2
+    slope = np.gradient(pressure, r)
+    inside = slice(100, 1900)
+    np.testing.assert_allclose(slope[inside], -(rho * mass / r**2)[inside], rtol=1e-2)
+    assert sigma2[1999] == 0.0
+    np.testing.assert_array_equal(profile["sigma2"][2000:], 0.0)
+    # The standard values are far from Wallin's: at r = 1, sigma**2 is about 0.15 (step 1's 0.154)
+    assert 0.1 < sigma2[999] < 0.2
+
+
+def test_new_tables_follow_the_mass_model():
+    wallin = jspam.mass_profile()
+    total = jspam.mass_profile(normalization="total")
+    ratio = wallin["total"][1999] / total["total"][1999]  # Wallin's divisor leaves 0.9955
+    for name in ("rho", "sigma2"):
+        np.testing.assert_allclose(wallin[name][:1999], ratio * total[name][:1999], rtol=1e-10)
+    halo = jspam.mass_profile({"m_halo": 11.6}, normalization="total")
+    assert not np.allclose(halo["rho"][:2000], total["rho"][:2000])
+
+
 def test_sizes_and_far_force_do_not_leak_into_the_next_run():
     half = jspam.half_mass_radius(**TOTAL)
     before = jspam.run_orbit(PARAMS)
@@ -578,3 +619,28 @@ def test_disk_power_does_not_leak_into_the_next_run():
 def test_rejects_a_bad_disk_power(power):
     with pytest.raises(ValueError, match="disk_power"):
         jspam.initial_state(PARAMS, n1=5, n2=5, seed=1, disk_power=power)
+
+
+# --- Dynamical friction ------------------------------------------------------------------------------
+
+
+def _wallin_reference_module():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).parent / "make_wallin_reference.py"
+    spec = importlib.util.spec_from_file_location("make_wallin_reference", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, path.parent / "data" / "wallin_reference.npz"
+
+
+def test_wallin_friction_is_unchanged():
+    """Runs, snapshots, orbits and timing with Wallin's friction equal, bit for bit, those saved from
+    JSPAM 3856a78, before the "chandrasekhar" mode was added (tests/make_wallin_reference.py)."""
+    module, path = _wallin_reference_module()
+    saved = np.load(path)
+    now = module.reference()
+    assert sorted(now) == sorted(saved.files)
+    for name in saved.files:
+        np.testing.assert_array_equal(now[name], saved[name], err_msg=name)
